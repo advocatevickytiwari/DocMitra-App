@@ -57,8 +57,8 @@ class DocumentViewerActivity : AppCompatActivity() {
     private lateinit var btnPdfQuality: MaterialButton
     private lateinit var btnViewMode: MaterialButton
 
-    private var pageSizeMode = 0 // 0 = Auto Fit, 1 = A4 (1240x1754), 2 = Legal (1240x2040)
-    private var pdfQualityMode = 0 // 0 = High HD (92%), 1 = Medium (70%), 2 = Small KB (45%)
+    private var pageSizeMode = 0
+    private var pdfQualityMode = 0
     private var isGridView = false
     private var activeWatermarkText = ""
 
@@ -133,7 +133,6 @@ class DocumentViewerActivity : AppCompatActivity() {
             setBackgroundColor(0xFFF1F5F9.toInt())
         }
 
-        // Top Bar
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -176,7 +175,6 @@ class DocumentViewerActivity : AppCompatActivity() {
         topBar.addView(btnAddPage)
         root.addView(topBar)
 
-        // OKEN-Style PDF Settings Strip (Page Size | Quality | Watermark | Grid/List)
         val settingsBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -243,7 +241,6 @@ class DocumentViewerActivity : AppCompatActivity() {
         scrollView.addView(pagesContainer)
         root.addView(scrollView)
 
-        // Bottom Export Bar
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFFFFFFFF.toInt())
@@ -379,7 +376,7 @@ class DocumentViewerActivity : AppCompatActivity() {
                                 1f
                             )
                             scaleType = ImageView.ScaleType.FIT_CENTER
-                            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
                             setImageBitmap(BitmapFactory.decodeFile(file.absolutePath, opts))
                         }
                         val badge = TextView(this).apply {
@@ -490,12 +487,16 @@ class DocumentViewerActivity : AppCompatActivity() {
                 setOnClickListener { openFullScreenPinchZoom(pageFile, index + 1) }
             }
 
-            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-            val previewBmp = BitmapFactory.decodeFile(pageFile.absolutePath, opts)
+            // Full-Resolution Decode (No downsampling blur in viewer)
+            val fullOpts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inPreferQualityOverSpeed = true
+            }
+            val previewBmp = BitmapFactory.decodeFile(pageFile.absolutePath, fullOpts)
             ivPage.setImageBitmap(previewBmp)
 
             val hintTv = TextView(this).apply {
-                text = "Tap page to Pinch-Zoom"
+                text = "Tap page to Pinch-Zoom HD"
                 textSize = 10.5f
                 setTextColor(0xFF64748B.toInt())
                 gravity = Gravity.END
@@ -575,7 +576,7 @@ class DocumentViewerActivity : AppCompatActivity() {
                     val matrix = Matrix().apply { postRotate(90f) }
                     val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
                     FileOutputStream(file).use { out ->
-                        rotated.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        rotated.compress(Bitmap.CompressFormat.JPEG, 98, out)
                     }
                     bmp.recycle()
                     rotated.recycle()
@@ -614,19 +615,19 @@ class DocumentViewerActivity : AppCompatActivity() {
         if (pages.isEmpty()) return
 
         isOperationRunning = true
-        Toast.makeText(this, "Building PDF...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Building Ultra-HD PDF...", Toast.LENGTH_SHORT).show()
 
         workerExecutor.execute {
             try {
                 val jpegQuality = when (pdfQualityMode) {
-                    1 -> 68
-                    2 -> 42
-                    else -> 92
+                    1 -> 72
+                    2 -> 45
+                    else -> 96
                 }
                 val scaleLimit = when (pdfQualityMode) {
-                    1 -> 1240
-                    2 -> 900
-                    else -> 1800
+                    1 -> 1400
+                    2 -> 950
+                    else -> 2600
                 }
 
                 val cachePdf = File(cacheDir, "${projectDir.name}.pdf")
@@ -647,8 +648,8 @@ class DocumentViewerActivity : AppCompatActivity() {
                     val pageW: Int
                     val pageH: Int
                     when (pageSizeMode) {
-                        1 -> { pageW = 1240; pageH = 1754 } // A4
-                        2 -> { pageW = 1240; pageH = 2040 } // Legal
+                        1 -> { pageW = 1654; pageH = 2339 } // High-DPI A4
+                        2 -> { pageW = 1654; pageH = 2720 } // High-DPI Legal
                         else -> { pageW = compressedBmp.width; pageH = compressedBmp.height }
                     }
 
@@ -665,13 +666,13 @@ class DocumentViewerActivity : AppCompatActivity() {
                         val dh = compressedBmp.height * fitScale
                         val left = (pageW - dw) / 2f
                         val top = (pageH - dh) / 2f
-                        canvas.drawBitmap(compressedBmp, null, RectF(left, top, left + dw, top + dh), null)
+                        canvas.drawBitmap(compressedBmp, null, RectF(left, top, left + dw, top + dh), Paint(Paint.FILTER_BITMAP_FLAG))
                     }
 
                     if (activeWatermarkText.isNotEmpty()) {
                         val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = Color.argb(48, 30, 41, 59)
-                            textSize = (pageW / 14f).coerceIn(36f, 84f)
+                            textSize = (pageW / 14f).coerceIn(36f, 96f)
                             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                             textAlign = Paint.Align.CENTER
                         }
@@ -695,7 +696,7 @@ class DocumentViewerActivity : AppCompatActivity() {
                 runOnUiThread {
                     isOperationRunning = false
                     if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this, "PDF Ready (${finalKb} KB)", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "HD PDF Ready (${finalKb} KB)", Toast.LENGTH_SHORT).show()
                         val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", cachePdf)
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "application/pdf"
@@ -745,14 +746,14 @@ class DocumentViewerActivity : AppCompatActivity() {
                     put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DocMitra")
                 }
                 val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                uri?.let { contentResolver.openOutputStream(it)?.use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 96, out) } }
+                uri?.let { contentResolver.openOutputStream(it)?.use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 98, out) } }
             } else {
                 val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "DocMitra")
                 if (!dir.exists()) dir.mkdirs()
-                FileOutputStream(File(dir, imgName)).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 96, out) }
+                FileOutputStream(File(dir, imgName)).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 98, out) }
             }
             bmp.recycle()
-            Toast.makeText(this, "Saved to Gallery!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Saved Ultra-HD to Gallery!", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Save error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
