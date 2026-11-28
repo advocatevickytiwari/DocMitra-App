@@ -80,9 +80,9 @@ class ScanPreviewActivity : AppCompatActivity() {
     private var validatedTargetFolder: File? = null
 
     private val filterNames = listOf(
+        "Doc Sharp HD",
         "No shadow",
         "Original",
-        "Lighten",
         "Magic Color",
         "Doc Clear",
         "Grayscale"
@@ -99,9 +99,9 @@ class ScanPreviewActivity : AppCompatActivity() {
                     val newOrig = ArrayList<Bitmap>()
                     val newEdit = ArrayList<Bitmap>()
                     for (p in pages) {
-                        decodeSafeUri(p.imageUri, 1600)?.let { bmp ->
+                        decodeUltraHdUri(p.imageUri, 2800)?.let { bmp ->
                             newOrig.add(bmp)
-                            newEdit.add(renderFilteredPage(bmp, 3, 0f, 1f))
+                            newEdit.add(renderFilteredPage(bmp, 0, 0f, 1f))
                         }
                     }
                     runOnUiThread {
@@ -109,14 +109,14 @@ class ScanPreviewActivity : AppCompatActivity() {
                         if (isRetakeMode && originalBitmaps.isNotEmpty()) {
                             originalBitmaps[currentIndex] = newOrig[0]
                             editedBitmaps[currentIndex] = newEdit[0]
-                            pageFilterModes[currentIndex] = 3
+                            pageFilterModes[currentIndex] = 0
                             pageBrightness[currentIndex] = 0f
                             pageContrast[currentIndex] = 1f
                         } else {
                             for (i in newOrig.indices) {
                                 originalBitmaps.add(newOrig[i])
                                 editedBitmaps.add(newEdit[i])
-                                pageFilterModes.add(3)
+                                pageFilterModes.add(0)
                                 pageBrightness.add(0f)
                                 pageContrast.add(1f)
                             }
@@ -161,7 +161,6 @@ class ScanPreviewActivity : AppCompatActivity() {
             setBackgroundColor(0xFF18181B.toInt())
         }
 
-        // Top Bar
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -220,7 +219,6 @@ class ScanPreviewActivity : AppCompatActivity() {
         topBar.addView(btnDone)
         root.addView(topBar)
 
-        // Center Document Stage
         val stageFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -246,7 +244,7 @@ class ScanPreviewActivity : AppCompatActivity() {
         }
 
         tvLoadingBanner = TextView(this).apply {
-            text = "Loading HD Preview..."
+            text = "Sharpening & Enhancing HD Text..."
             textSize = 15f
             setTextColor(0xFFFFFFFF.toInt())
             setTypeface(null, Typeface.BOLD)
@@ -263,7 +261,6 @@ class ScanPreviewActivity : AppCompatActivity() {
         stageFrame.addView(tvLoadingBanner)
         root.addView(stageFrame)
 
-        // Page Switcher (< 1/1 >) + Apply to all pages Checkbox (OKEN Style)
         val navAndApplyRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -320,7 +317,6 @@ class ScanPreviewActivity : AppCompatActivity() {
         navAndApplyRow.addView(cbApplyToAll)
         root.addView(navAndApplyRow)
 
-        // Brightness & Contrast Adjust Bar (Hidden until 'Adjust' tapped)
         adjustBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF27272A.toInt())
@@ -387,7 +383,6 @@ class ScanPreviewActivity : AppCompatActivity() {
         adjustBar.addView(contrastRow)
         root.addView(adjustBar)
 
-        // Stamp Controls Bar
         stampControlsBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -425,7 +420,6 @@ class ScanPreviewActivity : AppCompatActivity() {
         stampControlsBar.addView(btnFixStamp)
         root.addView(stampControlsBar)
 
-        // OKEN-Style Horizontal Live Filter Thumbnail Strip
         val filterScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             setBackgroundColor(0xFF27272A.toInt())
@@ -439,7 +433,6 @@ class ScanPreviewActivity : AppCompatActivity() {
         filterScroll.addView(filterThumbRow)
         root.addView(filterScroll)
 
-        // OKEN-Style Bottom 6-Action Toolbar
         val bottomToolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFF18181B.toInt())
@@ -535,9 +528,9 @@ class ScanPreviewActivity : AppCompatActivity() {
 
             for (uriStr in uriStrings.take(30)) {
                 val parsedUri = Uri.parse(uriStr)
-                decodeSafeUri(parsedUri, 1600)?.let { bmp ->
+                decodeUltraHdUri(parsedUri, 2800)?.let { bmp ->
                     loadedOrig.add(bmp)
-                    loadedEdit.add(renderFilteredPage(bmp, 3, 0f, 1f))
+                    loadedEdit.add(renderFilteredPage(bmp, 0, 0f, 1f))
                 }
             }
 
@@ -551,7 +544,7 @@ class ScanPreviewActivity : AppCompatActivity() {
                     originalBitmaps.addAll(loadedOrig)
                     editedBitmaps.addAll(loadedEdit)
                     repeat(loadedOrig.size) {
-                        pageFilterModes.add(3)
+                        pageFilterModes.add(0)
                         pageBrightness.add(0f)
                         pageContrast.add(1f)
                     }
@@ -586,29 +579,86 @@ class ScanPreviewActivity : AppCompatActivity() {
         }
     }
 
-    private fun decodeSafeUri(uri: Uri, maxDim: Int): Bitmap? {
+    private fun decodeUltraHdUri(uri: Uri, maxDim: Int): Bitmap? {
         if (uri.scheme != "content") return null
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             var sample = 1
-            while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+            while (bounds.outWidth / (sample * 2) >= maxDim || bounds.outHeight / (sample * 2) >= maxDim) {
                 sample *= 2
             }
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
+                inDither = false
+                inPreferQualityOverSpeed = true
             }
-            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            val decoded = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+            val big = max(decoded.width, decoded.height)
+            if (big > maxDim) {
+                val ratio = maxDim.toFloat() / big.toFloat()
+                val scaled = Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * ratio).toInt().coerceAtLeast(1),
+                    (decoded.height * ratio).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== decoded) decoded.recycle()
+                scaled
+            } else {
+                decoded
+            }
         } catch (_: Exception) {
             null
         }
     }
 
+    // Fast 3x3 Unsharp-Mask Text Sharpening Filter so small print becomes crisp & readable
+    private fun sharpenDocumentText(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w < 10 || h < 10) return src
+
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val outPixels = pixels.copyOf()
+
+        for (y in 1 until h - 1) {
+            val rowOffset = y * w
+            val prevOffset = (y - 1) * w
+            val nextOffset = (y + 1) * w
+            for (x in 1 until w - 1) {
+                val idx = rowOffset + x
+                val c = pixels[idx]
+                val top = pixels[prevOffset + x]
+                val bot = pixels[nextOffset + x]
+                val left = pixels[idx - 1]
+                val right = pixels[idx + 1]
+
+                val cR = (c shr 16) and 0xFF
+                val cG = (c shr 8) and 0xFF
+                val cB = c and 0xFF
+
+                val avgR = (((top shr 16) and 0xFF) + ((bot shr 16) and 0xFF) + ((left shr 16) and 0xFF) + ((right shr 16) and 0xFF)) shr 2
+                val avgG = (((top shr 8) and 0xFF) + ((bot shr 8) and 0xFF) + ((left shr 8) and 0xFF) + ((right shr 8) and 0xFF)) shr 2
+                val avgB = ((top and 0xFF) + (bot and 0xFF) + (left and 0xFF) + (right and 0xFF)) shr 2
+
+                val sharpR = (cR + ((cR - avgR) * 3) / 2).coerceIn(0, 255)
+                val sharpG = (cG + ((cG - avgG) * 3) / 2).coerceIn(0, 255)
+                val sharpB = (cB + ((cB - avgB) * 3) / 2).coerceIn(0, 255)
+
+                outPixels[idx] = (0xFF shl 24) or (sharpR shl 16) or (sharpG shl 8) or sharpB
+            }
+        }
+
+        return Bitmap.createBitmap(outPixels, w, h, Bitmap.Config.ARGB_8888)
+    }
+
     private fun syncSlidersToCurrentPage() {
         if (pageBrightness.isEmpty()) return
-        val b = pageBrightness[currentIndex] // -60..+60 -> 0..100
-        val c = pageContrast[currentIndex]   // 0.6..1.5 -> 0..100
+        val b = pageBrightness[currentIndex]
+        val c = pageContrast[currentIndex]
         sbBrightness.progress = (((b + 60f) / 120f) * 100f).toInt().coerceIn(0, 100)
         sbContrast.progress = (((c - 0.6f) / 0.9f) * 100f).toInt().coerceIn(0, 100)
     }
@@ -648,7 +698,7 @@ class ScanPreviewActivity : AppCompatActivity() {
         for (modeIdx in filterNames.indices) {
             val isSelected = (modeIdx == selectedMode)
             val card = MaterialCardView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(74), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(78), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = dp(8)
                 }
                 radius = 8f * density
@@ -669,7 +719,7 @@ class ScanPreviewActivity : AppCompatActivity() {
                     dp(64)
                 )
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                setImageBitmap(renderFilteredPage(tinySrc, modeIdx, 0f, 1f))
+                setImageBitmap(renderFilteredPage(tinySrc, modeIdx, 0f, 1f, skipHeavySharpen = true))
             }
 
             val tvName = TextView(this).apply {
@@ -715,8 +765,20 @@ class ScanPreviewActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderFilteredPage(src: Bitmap, mode: Int, extraBright: Float, extraContrast: Float): Bitmap {
-        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+    private fun renderFilteredPage(
+        src: Bitmap,
+        mode: Int,
+        extraBright: Float,
+        extraContrast: Float,
+        skipHeavySharpen: Boolean = false
+    ): Bitmap {
+        val workingSrc = if (!skipHeavySharpen && mode != 2 && src.width >= 400) {
+            sharpenDocumentText(src)
+        } else {
+            src
+        }
+
+        val out = Bitmap.createBitmap(workingSrc.width, workingSrc.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -725,34 +787,34 @@ class ScanPreviewActivity : AppCompatActivity() {
         var baseBrightness = 0f
 
         when (mode) {
-            0 -> { // No shadow
+            0 -> { // Doc Sharp HD (Default crisp text + white paper)
+                cm.setSaturation(1.15f)
+                baseContrast = 1.44f
+                baseBrightness = 22f
+            }
+            1 -> { // No shadow
                 cm.setSaturation(1.1f)
-                baseContrast = 1.48f
+                baseContrast = 1.52f
                 baseBrightness = 34f
             }
-            1 -> { // Original
+            2 -> { // Original
                 cm.setSaturation(1.0f)
                 baseContrast = 1.0f
                 baseBrightness = 0f
-            }
-            2 -> { // Lighten
-                cm.setSaturation(1.05f)
-                baseContrast = 1.15f
-                baseBrightness = 28f
             }
             3 -> { // Magic Color
                 cm.setSaturation(1.32f)
                 baseContrast = 1.38f
                 baseBrightness = 14f
             }
-            4 -> { // Doc Clear
-                cm.setSaturation(0.25f)
-                baseContrast = 1.65f
-                baseBrightness = 22f
+            4 -> { // Doc Clear (High-contrast B&W print)
+                cm.setSaturation(0.15f)
+                baseContrast = 1.72f
+                baseBrightness = 24f
             }
             5 -> { // Grayscale
                 cm.setSaturation(0f)
-                baseContrast = 1.75f
+                baseContrast = 1.78f
                 baseBrightness = 18f
             }
         }
@@ -771,7 +833,8 @@ class ScanPreviewActivity : AppCompatActivity() {
         )
         cm.postConcat(tone)
         paint.colorFilter = ColorMatrixColorFilter(cm)
-        canvas.drawBitmap(src, 0f, 0f, paint)
+        canvas.drawBitmap(workingSrc, 0f, 0f, paint)
+        if (workingSrc !== src) workingSrc.recycle()
         return out
     }
 
@@ -790,7 +853,6 @@ class ScanPreviewActivity : AppCompatActivity() {
         rebuildFilterThumbnails()
     }
 
-    // 4-Corner Perspective Warp + Magnifier Loupe (Straightens tilted documents cleanly)
     private fun openPerspectiveWarpCropDialog() {
         val currentOrig = originalBitmaps[currentIndex]
         val density = resources.displayMetrics.density
@@ -1143,12 +1205,13 @@ class ScanPreviewActivity : AppCompatActivity() {
                     nextNum++
                     pageFile = File(projectDir, String.format(Locale.US, "page_%04d.jpg", nextNum))
                 }
-                FileOutputStream(pageFile).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 95, out) }
+                // 98% Ultra-HD JPEG Quality so saved letters are razor sharp
+                FileOutputStream(pageFile).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 98, out) }
                 nextNum++
             }
             projectDir.setLastModified(System.currentTimeMillis())
 
-            Toast.makeText(this, "Saved HD in '${projectDir.name}'!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Saved Ultra-HD in '${projectDir.name}'!", Toast.LENGTH_SHORT).show()
 
             if (shareImmediately) {
                 val allProjectPages = projectDir.listFiles { f ->
@@ -1201,30 +1264,24 @@ class ScanPreviewActivity : AppCompatActivity() {
                         put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DocMitra")
                     }
                     val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    uri?.let { contentResolver.openOutputStream(it)?.use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 94, out) } }
+                    uri?.let { contentResolver.openOutputStream(it)?.use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 98, out) } }
                 } else {
                     val picDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "DocMitra")
                     if (!picDir.exists()) picDir.mkdirs()
-                    FileOutputStream(File(picDir, fileName)).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 94, out) }
+                    FileOutputStream(File(picDir, fileName)).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 98, out) }
                 }
             }
         } catch (_: Exception) {}
     }
 
-    // ==================== PERSPECTIVE WARP + MAGNIFIER LOUPE VIEW ====================
-
     private class PerspectiveMagnifierCropView(context: Context) : View(context) {
         private var srcBmp: Bitmap? = null
         private val imgRect = RectF()
-        private val corners = Array(4) { PointF() } // 0:TL, 1:TR, 2:BR, 3:BL
+        private val corners = Array(4) { PointF() }
         private var activeCorner = -1
         private var touchX = 0f
         private var touchY = 0f
 
-        private val shadePaint = Paint().apply {
-            color = 0x77000000.toInt()
-            style = Paint.Style.FILL
-        }
         private val quadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFF22C55E.toInt()
             style = Paint.Style.STROKE
@@ -1274,7 +1331,6 @@ class ScanPreviewActivity : AppCompatActivity() {
             val b = srcBmp ?: return
             canvas.drawBitmap(b, null, imgRect, null)
 
-            // Draw 4-point quadrilateral border
             val path = Path().apply {
                 moveTo(corners[0].x, corners[0].y)
                 lineTo(corners[1].x, corners[1].y)
@@ -1284,7 +1340,6 @@ class ScanPreviewActivity : AppCompatActivity() {
             }
             canvas.drawPath(path, quadPaint)
 
-            // Draw 4 corner handles + 4 mid-edge dots
             for (i in 0..3) {
                 canvas.drawCircle(corners[i].x, corners[i].y, 19f, cornerFill)
                 canvas.drawCircle(corners[i].x, corners[i].y, 19f, cornerRing)
@@ -1295,7 +1350,6 @@ class ScanPreviewActivity : AppCompatActivity() {
                 canvas.drawCircle(mx, my, 10f, cornerRing)
             }
 
-            // OKEN-style Magnifier Zoom Loupe in top corner when dragging a handle
             if (activeCorner != -1 && imgRect.width() > 0f && imgRect.height() > 0f) {
                 val loupeR = 95f
                 val loupeCx = if (touchX < width / 2f) width - loupeR - 24f else loupeR + 24f
@@ -1316,7 +1370,6 @@ class ScanPreviewActivity : AppCompatActivity() {
                 }
                 canvas.drawBitmap(b, zoomMatrix, null)
 
-                // Crosshair inside magnifier
                 val crossPaint = Paint().apply { color = 0xFFEA580C.toInt(); strokeWidth = 3f }
                 canvas.drawLine(loupeCx - 24f, loupeCy, loupeCx + 24f, loupeCy, crossPaint)
                 canvas.drawLine(loupeCx, loupeCy - 24f, loupeCx, loupeCy + 24f, crossPaint)
@@ -1384,8 +1437,8 @@ class ScanPreviewActivity : AppCompatActivity() {
             val leftH = hypot((srcPts[6] - srcPts[0]).toDouble(), (srcPts[7] - srcPts[1]).toDouble()).toFloat()
             val rightH = hypot((srcPts[4] - srcPts[2]).toDouble(), (srcPts[5] - srcPts[3]).toDouble()).toFloat()
 
-            val outW = max(topW, botW).toInt().coerceIn(200, 2400)
-            val outH = max(leftH, rightH).toInt().coerceIn(200, 3200)
+            val outW = max(topW, botW).toInt().coerceIn(200, 2800)
+            val outH = max(leftH, rightH).toInt().coerceIn(200, 3600)
 
             val dstPts = floatArrayOf(
                 0f, 0f,
