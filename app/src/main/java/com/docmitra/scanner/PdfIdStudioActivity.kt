@@ -19,7 +19,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.text.InputType
 import android.text.TextUtils
@@ -28,7 +27,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -62,23 +60,20 @@ class PdfIdStudioActivity : AppCompatActivity() {
     private var activeIdSide = 1
     private var isSideBySide = false
     private var tempCameraFile: File? = null
-    private var cameraPurpose = "ID_CARD"
 
     private lateinit var ivFrontPreview: ImageView
     private lateinit var ivBackPreview: ImageView
     private lateinit var ivMergedPreview: ImageView
     private lateinit var etFileName: EditText
 
-    private val selectedImages = ArrayList<Bitmap>()
-    private var imgToPdfQuality = 85
-    private var tvImgPdfStatus: TextView? = null
-
     private var selectedPdfUri: Uri? = null
     private var selectedPdfOrigKb = 0
+    private var selectedPdfTotalPages = 0
     private var pdfQualityPercent = 60
     private val mergePdfUris = ArrayList<Uri>()
     private var tvPdfToolStatus: TextView? = null
     private var tvPdfSliderLabel: TextView? = null
+    private var etPageRange: EditText? = null
 
     private val camPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) openCamNow() else Toast.makeText(this, "Camera permission required", Toast.LENGTH_SHORT).show()
@@ -89,15 +84,7 @@ class PdfIdStudioActivity : AppCompatActivity() {
         if (ok && f != null && f.exists() && f.length() > 0) {
             val bmp = decodeFileSafe(f, 2000)
             f.delete()
-            if (bmp != null) {
-                if (cameraPurpose == "IMG_TO_PDF") {
-                    selectedImages.add(bmp)
-                    ivMergedPreview.setImageBitmap(bmp)
-                    updateImgPdfText()
-                } else {
-                    openCropPopup(bmp)
-                }
-            }
+            if (bmp != null) openCropPopup(bmp)
         }
     }
 
@@ -107,22 +94,17 @@ class PdfIdStudioActivity : AppCompatActivity() {
         }
     }
 
-    private val multiImgPicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        if (!uris.isNullOrEmpty()) {
-            for (u in uris.take(30)) decodeUriSafe(u, 1800)?.let { selectedImages.add(it) }
-            if (selectedImages.isNotEmpty()) {
-                ivMergedPreview.setImageBitmap(selectedImages.last())
-                updateImgPdfText()
-            }
-        }
-    }
-
     private val singlePdfPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && uri.scheme == "content") {
             selectedPdfUri = uri
             val info = getPdfInfo(uri)
+            selectedPdfTotalPages = info.first
             selectedPdfOrigKb = info.second
-            tvPdfToolStatus?.text = "PDF: ${info.first} Page(s) • Size: ${info.second} KB\nTap 100KB / 200KB / 500KB / 1MB or use slider"
+            tvPdfToolStatus?.text = if (mode == "SPLIT_PDF") {
+                "PDF Loaded: ${info.first} Pages (${info.second} KB)\nEnter page numbers below (e.g. 1, 3, 5-8)"
+            } else {
+                "PDF: ${info.first} Page(s) • Size: ${info.second} KB\nTap 100KB / 200KB / 500KB / 1MB or use slider"
+            }
         }
     }
 
@@ -162,7 +144,7 @@ class PdfIdStudioActivity : AppCompatActivity() {
 
         val tvTitle = TextView(this).apply {
             text = when (mode) {
-                "IMG_TO_PDF" -> "Image to PDF & Compress"
+                "SPLIT_PDF" -> "Split / Extract PDF Pages"
                 "PDF_TOOLS" -> "PDF Compress, Merge & Lock"
                 else -> "ID Card Front & Back Merger"
             }
@@ -178,7 +160,7 @@ class PdfIdStudioActivity : AppCompatActivity() {
 
         val stamp = SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())
         etFileName = EditText(this).apply {
-            setText(if (mode == "IMG_TO_PDF") "PDF_$stamp" else if (mode == "PDF_TOOLS") "Comp_$stamp" else "ID_$stamp")
+            setText(if (mode == "SPLIT_PDF") "Extract_$stamp" else if (mode == "PDF_TOOLS") "Comp_$stamp" else "ID_$stamp")
             hint = "Enter file name"; textSize = 14f; isSingleLine = true
             setTextColor(0xFF0F172A.toInt()); setBackgroundColor(0xFFFFFFFF.toInt())
             setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -188,7 +170,7 @@ class PdfIdStudioActivity : AppCompatActivity() {
 
         when (mode) {
             "ID_MERGE" -> setupIdUi(body, dp, d)
-            "IMG_TO_PDF" -> setupImgPdfUi(body, dp)
+            "SPLIT_PDF" -> setupSplitPdfUi(body, dp)
             else -> setupPdfToolsUi(body, dp)
         }
 
@@ -264,16 +246,14 @@ class PdfIdStudioActivity : AppCompatActivity() {
         val opts = if (ex != null) arrayOf("📷 Camera", "🖼 Gallery", "✂️ Re-Crop") else arrayOf("📷 Camera", "🖼 Gallery")
         AlertDialog.Builder(this).setTitle(if (activeIdSide == 1) "FRONT Side" else "BACK Side").setItems(opts) { _, w ->
             when (w) {
-                0 -> { cameraPurpose = "ID_CARD"; askCamAndOpen() }
+                0 -> {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamNow()
+                    else camPermLauncher.launch(Manifest.permission.CAMERA)
+                }
                 1 -> singleGalPicker.launch("image/*")
                 2 -> ex?.let { openCropPopup(it) }
             }
         }.show()
-    }
-
-    private fun askCamAndOpen() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamNow()
-        else camPermLauncher.launch(Manifest.permission.CAMERA)
     }
 
     private fun openCamNow() {
@@ -336,7 +316,7 @@ class PdfIdStudioActivity : AppCompatActivity() {
         val sheet = renderIdA4()
         val name = cleanName(etFileName.text.toString(), "ID_Card")
         val dir = File(filesDir, "DocMitra/Projects/$name").apply { mkdirs() }
-        FileOutputStream(File(dir, "page_0001.jpg")).use { sheet.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        FileOutputStream(File(dir, "page_0001.jpg")).use { sheet.compress(Bitmap.CompressFormat.JPEG, 96, it) }
         saveGallery(sheet, "$name.jpg")
         if (share) {
             val pdf = File(cacheDir, "$name.pdf")
@@ -348,74 +328,110 @@ class PdfIdStudioActivity : AppCompatActivity() {
         } else { Toast.makeText(this, "Saved to App & Gallery!", Toast.LENGTH_SHORT).show(); finish() }
     }
 
-    // --- 2. IMAGE TO PDF WITH COMPRESSION ---
-    private fun setupImgPdfUi(body: LinearLayout, dp: (Int) -> Int) {
-        val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) } }
-        r1.addView(mkBtn("+ Add Photos (Camera/Gallery)", 0xFFEA580C.toInt(), -1, 12.5f, dp).apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1.4f).apply { marginEnd = dp(6) }
-            setOnClickListener {
-                AlertDialog.Builder(this@PdfIdStudioActivity).setTitle("Add Photos").setItems(arrayOf("📷 Camera", "🖼 Gallery")) { _, w ->
-                    if (w == 0) { cameraPurpose = "IMG_TO_PDF"; askCamAndOpen() } else multiImgPicker.launch("image/*")
-                }.show()
-            }
-        })
-        r1.addView(mkBtn("Clear", 0xFF475569.toInt(), -1, 12f, dp).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(68), dp(46))
-            setOnClickListener { selectedImages.clear(); ivMergedPreview.setImageDrawable(null); updateImgPdfText() }
-        })
-        body.addView(r1)
-
-        tvImgPdfStatus = TextView(this).apply {
-            text = "0 Photos • Compress: High HD"; textSize = 12.5f; gravity = Gravity.CENTER
+    // --- 2. SPLIT / EXTRACT PDF PAGES ---
+    private fun setupSplitPdfUi(body: LinearLayout, dp: (Int) -> Int) {
+        tvPdfToolStatus = TextView(this).apply {
+            text = "Step 1: Select any PDF to extract specific pages"; textSize = 12.5f; gravity = Gravity.CENTER
             setTextColor(0xFF14532D.toInt()); setTypeface(null, Typeface.BOLD); setBackgroundColor(0xFFDCFCE7.toInt())
-            setPadding(dp(8), dp(8), dp(8), dp(8)); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+            setPadding(dp(10), dp(10), dp(10), dp(10)); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
         }
-        body.addView(tvImgPdfStatus)
+        body.addView(tvPdfToolStatus)
 
-        ivMergedPreview = ImageView(this).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(220)).apply { bottomMargin = dp(8) }; scaleType = ImageView.ScaleType.FIT_CENTER; setBackgroundColor(-1) }
-        body.addView(ivMergedPreview)
+        body.addView(mkBtn("📄 Select PDF File", 0xFFEA580C.toInt(), -1, 13.5f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(12) }
+            setOnClickListener { singlePdfPicker.launch("application/pdf") }
+        })
 
-        val cRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) } }
-        cRow.addView(mkBtn("High HD", 0xFF14532D.toInt(), -1, 11.5f, dp).apply { layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) }; setOnClickListener { imgToPdfQuality = 88; updateImgPdfText() } })
-        cRow.addView(mkBtn("Medium KB", 0xFF334155.toInt(), -1, 11.5f, dp).apply { layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) }; setOnClickListener { imgToPdfQuality = 52; updateImgPdfText() } })
-        cRow.addView(mkBtn("Small KB", 0xFF334155.toInt(), -1, 11.5f, dp).apply { layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f); setOnClickListener { imgToPdfQuality = 28; updateImgPdfText() } })
-        body.addView(cRow)
+        body.addView(TextView(this).apply {
+            text = "Enter Page Numbers to Extract (e.g. 1, 3, 5-8):"; textSize = 12.5f
+            setTypeface(null, Typeface.BOLD); setTextColor(0xFF0F172A.toInt()); setPadding(0, 0, 0, dp(4))
+        })
 
-        val aRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        aRow.addView(mkBtn("✓ Save PDF", 0xFF14532D.toInt(), -1, 13f, dp).apply { layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) }; setOnClickListener { runImgToPdf(false) } })
-        aRow.addView(mkBtn("Share PDF", 0xFFEA580C.toInt(), -1, 13f, dp).apply { layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f); setOnClickListener { runImgToPdf(true) } })
-        body.addView(aRow)
+        etPageRange = EditText(this).apply {
+            hint = "Example: 1, 2, 4-6"
+            textSize = 14f; isSingleLine = true
+            setTextColor(0xFF0F172A.toInt()); setBackgroundColor(-1)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+        }
+        body.addView(etPageRange)
+
+        val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actRow.addView(mkBtn("✓ Save Extracted PDF", 0xFF14532D.toInt(), -1, 12.5f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) }
+            setOnClickListener { executeSplitPdf(false) }
+        })
+        actRow.addView(mkBtn("Extract & Share", 0xFFEA580C.toInt(), -1, 12.5f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+            setOnClickListener { executeSplitPdf(true) }
+        })
+        body.addView(actRow)
     }
 
-    private fun updateImgPdfText() {
-        val m = if (imgToPdfQuality >= 80) "High HD" else if (imgToPdfQuality >= 45) "Medium KB" else "Small KB"
-        tvImgPdfStatus?.text = "${selectedImages.size} Photo(s) • Compress: $m"
+    private fun parsePageNumbers(input: String, maxPages: Int): List<Int> {
+        val result = LinkedHashSet<Int>()
+        for (part in input.split(",")) {
+            val token = part.trim()
+            if (token.contains("-")) {
+                val bounds = token.split("-")
+                val start = bounds.getOrNull(0)?.trim()?.toIntOrNull() ?: continue
+                val end = bounds.getOrNull(1)?.trim()?.toIntOrNull() ?: continue
+                if (start <= end) {
+                    for (p in start..end) if (p in 1..maxPages) result.add(p)
+                }
+            } else {
+                val single = token.toIntOrNull() ?: continue
+                if (single in 1..maxPages) result.add(single)
+            }
+        }
+        return result.toList()
     }
 
-    private fun runImgToPdf(share: Boolean) {
-        if (selectedImages.isEmpty()) { Toast.makeText(this, "Add photos first", Toast.LENGTH_SHORT).show(); return }
-        val name = cleanName(etFileName.text.toString(), "DocMitra_PDF")
-        val dir = File(filesDir, "DocMitra/Projects/$name").apply { mkdirs() }
-        val maxD = if (imgToPdfQuality >= 80) 1800 else if (imgToPdfQuality >= 45) 1240 else 850
-        val pdfFile = File(cacheDir, "$name.pdf")
-        val doc = PdfDocument()
+    private fun executeSplitPdf(shareAfter: Boolean) {
+        val uri = selectedPdfUri ?: run { Toast.makeText(this, "Select PDF first", Toast.LENGTH_SHORT).show(); return }
+        val rangeStr = etPageRange?.text?.toString()?.trim() ?: ""
+        if (rangeStr.isEmpty()) { Toast.makeText(this, "Enter page numbers (e.g. 1, 3-5)", Toast.LENGTH_SHORT).show(); return }
 
-        selectedImages.forEachIndexed { idx, raw ->
-            val big = if (raw.width > raw.height) raw.width else raw.height
-            val r = min(1f, maxD.toFloat() / big.coerceAtLeast(1))
-            val sc = if (r < 0.99f) Bitmap.createScaledBitmap(raw, (raw.width * r).toInt().coerceAtLeast(300), (raw.height * r).toInt().coerceAtLeast(400), true) else raw
-            val baos = ByteArrayOutputStream()
-            sc.compress(Bitmap.CompressFormat.JPEG, imgToPdfQuality, baos)
-            val bytes = baos.toByteArray()
-            FileOutputStream(File(dir, String.format(Locale.US, "page_%04d.jpg", idx + 1))).use { it.write(bytes) }
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: sc
-            val pg = doc.startPage(PdfDocument.PageInfo.Builder(bmp.width, bmp.height, idx + 1).create())
-            pg.canvas.drawBitmap(bmp, 0f, 0f, null); doc.finishPage(pg)
+        try {
+            val pfd = contentResolver.openFileDescriptor(uri, "r") ?: return
+            val renderer = PdfRenderer(pfd)
+            val chosenPages = parsePageNumbers(rangeStr, renderer.pageCount)
+            if (chosenPages.isEmpty()) {
+                renderer.close(); pfd.close()
+                Toast.makeText(this, "Invalid page numbers (PDF has ${renderer.pageCount} pages)", Toast.LENGTH_SHORT).show()
+                return
+            }
+
+            val name = cleanName(etFileName.text.toString(), "Extracted_PDF")
+            val dir = File(filesDir, "DocMitra/Projects/$name").apply { mkdirs() }
+            val outPdf = File(cacheDir, "$name.pdf")
+            val doc = PdfDocument()
+
+            chosenPages.forEachIndexed { idx, pageOneBased ->
+                val pg = renderer.openPage(pageOneBased - 1)
+                val w = (pg.width * 2).coerceAtMost(2200)
+                val h = (pg.height * 2).coerceAtMost(3000)
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+                pg.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                pg.close()
+
+                FileOutputStream(File(dir, String.format(Locale.US, "page_%04d.jpg", idx + 1))).use {
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 95, it)
+                }
+                val pdfPage = doc.startPage(PdfDocument.PageInfo.Builder(bmp.width, bmp.height, idx + 1).create())
+                pdfPage.canvas.drawBitmap(bmp, 0f, 0f, null)
+                doc.finishPage(pdfPage)
+                bmp.recycle()
+            }
+            renderer.close(); pfd.close()
+            dir.setLastModified(System.currentTimeMillis())
+            FileOutputStream(outPdf).use { doc.writeTo(it) }; doc.close()
+
+            if (shareAfter) sharePdf(outPdf)
+            else { Toast.makeText(this, "Saved ${chosenPages.size} extracted page(s) in App!", Toast.LENGTH_LONG).show(); finish() }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Split error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
-        dir.setLastModified(System.currentTimeMillis())
-        FileOutputStream(pdfFile).use { doc.writeTo(it) }; doc.close()
-        val kb = (pdfFile.length() / 1024L).toInt().coerceAtLeast(1)
-        if (share) sharePdf(pdfFile) else { Toast.makeText(this, "Saved ($kb KB) in App!", Toast.LENGTH_LONG).show(); finish() }
     }
 
     // --- 3. PDF COMPRESS, MERGE & LOCK ---
@@ -583,7 +599,7 @@ class PdfIdStudioActivity : AppCompatActivity() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val v = ContentValues().apply { put(MediaStore.Images.Media.DISPLAY_NAME, n); put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg"); put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DocMitra") }
-                contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)?.let { contentResolver.openOutputStream(it)?.use { o -> b.compress(Bitmap.CompressFormat.JPEG, 95, o) } }
+                contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)?.let { contentResolver.openOutputStream(it)?.use { o -> b.compress(Bitmap.CompressFormat.JPEG, 96, o) } }
             }
         } catch (_: Exception) {}
     }
