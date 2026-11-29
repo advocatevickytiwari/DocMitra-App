@@ -4,15 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
-import android.os.ParcelFileDescriptor
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -108,18 +104,11 @@ class MainActivity : AppCompatActivity() {
         ivTabTools = findViewById(R.id.ivTabTools)
         tvTabTools = findViewById(R.id.tvTabTools)
 
-        bgExec.execute {
-            cleanOldCache(); migrateLegacy()
-            runOnUiThread { if (!isFinishing && !isDestroyed) loadDocs() }
-        }
-
         findViewById<MaterialButton>(R.id.btnLangToggle).setOnClickListener { isHindi = !isHindi; updateLang() }
         findViewById<MaterialButton>(R.id.btnAboutInfo).setOnClickListener { startActivity(Intent(this, AboutActivity::class.java)) }
         findViewById<MaterialButton>(R.id.btnQuickGallery).setOnClickListener { targetFolder = null; galMulti.launch("image/*") }
         btnSortDocs.setOnClickListener { sortByName = !sortByName; btnSortDocs.text = if (sortByName) "⇅ Sort: Name" else "⇅ Sort: Recent"; loadDocs() }
-        findViewById<MaterialCardView>(R.id.cardCamScan).setOnClickListener {
-            if (!isBusy) { targetFolder = null; startMlScanner() }
-        }
+        findViewById<MaterialCardView>(R.id.cardCamScan).setOnClickListener { if (!isBusy) { targetFolder = null; startMlScanner() } }
         findViewById<LinearLayout>(R.id.navTabDocs).setOnClickListener { switchTab(true) }
         findViewById<LinearLayout>(R.id.navTabTools).setOnClickListener { switchTab(false) }
 
@@ -129,7 +118,9 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) {}
         })
 
-        setupCards(); switchTab(true)
+        setupCards()
+        switchTab(true)
+        loadDocs()
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); switchTab(true); loadDocs() }
@@ -173,37 +164,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun projectsRoot() = File(filesDir, "DocMitra/Projects").apply { if (!exists()) mkdirs() }
-
-    private fun cleanOldCache() {
-        try {
-            val cut = System.currentTimeMillis() - 1800000L
-            cacheDir.listFiles()?.forEach { if (it.isFile && (it.extension.equals("pdf", true) || it.extension.equals("jpg", true)) && it.lastModified() < cut) it.delete() }
-        } catch (_: Exception) {}
-    }
-
-    private fun migrateLegacy() {
-        val root = projectsRoot()
-        for (dir in listOf(File(filesDir, "DocMitra"), File(getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "DocMitra"))) {
-            if (!dir.exists() || !dir.isDirectory) continue
-            dir.listFiles()?.forEach { f ->
-                if (!f.isFile) return@forEach
-                try {
-                    val pDir = File(root, f.nameWithoutExtension.replace("[^a-zA-Z0-9\\u0900-\\u097F_\\- ]".toRegex(), "").trim().ifEmpty { "Doc" }).apply { mkdirs() }
-                    if (f.extension.equals("pdf", true)) {
-                        val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY); val r = PdfRenderer(pfd)
-                        for (i in 0 until r.pageCount) {
-                            val pg = r.openPage(i); val b = Bitmap.createBitmap(pg.width, pg.height, Bitmap.Config.ARGB_8888).apply { eraseColor(-1) }
-                            pg.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); pg.close()
-                            FileOutputStream(File(pDir, String.format(Locale.US, "page_%04d.jpg", i + 1))).use { b.compress(Bitmap.CompressFormat.JPEG, 96, it) }; b.recycle()
-                        }
-                        r.close(); pfd.close(); f.delete()
-                    } else if (f.extension.equals("jpg", true)) {
-                        val dst = File(pDir, "page_0001.jpg"); if (!dst.exists()) f.copyTo(dst); f.delete()
-                    }
-                } catch (_: Exception) {}
-            }
-        }
-    }
 
     private fun switchTab(docs: Boolean) {
         viewDocsTab.visibility = if (docs) View.VISIBLE else View.GONE
@@ -253,4 +213,75 @@ class MainActivity : AppCompatActivity() {
             }
             val mBtn = MaterialButton(this).apply {
                 text = "⋮"; textSize = 18f; minWidth = 0; insetTop = 0; insetBottom = 0; setPadding((8 * d).toInt(), 0, (8 * d).toInt(), 0)
-                setBackgroundColor(0); setTextColor(0x
+                setBackgroundColor(0); setTextColor(0xFF475569.toInt()); setOnClickListener { showDocMenu(dir, pages) }
+            }
+            row.addView(iv); row.addView(col); row.addView(sBtn); row.addView(mBtn); card.addView(row)
+            card.setOnClickListener { startActivity(Intent(this, DocumentViewerActivity::class.java).apply { putExtra("PROJECT_DIR_PATH", dir.absolutePath) }) }
+            recentDocsContainer.addView(card)
+        }
+    }
+
+    private fun showDocMenu(dir: File, pages: List<File>) {
+        AlertDialog.Builder(this).setTitle(dir.name).setItems(arrayOf("Open & Edit", "+ Add Pages", "Rename", "Share PDF", "Delete")) { _, w ->
+            when (w) {
+                0 -> startActivity(Intent(this, DocumentViewerActivity::class.java).apply { putExtra("PROJECT_DIR_PATH", dir.absolutePath) })
+                1 -> { targetFolder = dir.absolutePath; startMlScanner() }
+                2 -> {
+                    val et = EditText(this).apply { setText(dir.name) }
+                    AlertDialog.Builder(this).setTitle("Rename").setView(et).setPositiveButton("Save") { _, _ ->
+                        val nn = et.text.toString().replace("[^a-zA-Z0-9\\u0900-\\u097F_\\- ]".toRegex(), "").replace("..", "").trim().take(50)
+                        if (nn.isNotEmpty()) { dir.renameTo(File(projectsRoot(), nn)); loadDocs() }
+                    }.setNegativeButton("Cancel", null).show()
+                }
+                3 -> sharePdfAsync(dir, pages)
+                4 -> { dir.deleteRecursively(); loadDocs() }
+            }
+        }.show()
+    }
+
+    private fun sharePdfAsync(dir: File, pages: List<File>) {
+        if (isBusy) return; isBusy = true
+        Toast.makeText(this, "Building HD PDF...", Toast.LENGTH_SHORT).show()
+        bgExec.execute {
+            try {
+                val pdf = File(cacheDir, "${dir.name}.pdf"); val doc = PdfDocument()
+                pages.forEachIndexed { i, f ->
+                    BitmapFactory.decodeFile(f.absolutePath)?.let { b ->
+                        val p = doc.startPage(PdfDocument.PageInfo.Builder(b.width, b.height, i + 1).create())
+                        p.canvas.drawBitmap(b, 0f, 0f, null); doc.finishPage(p); b.recycle()
+                    }
+                }
+                FileOutputStream(pdf).use { doc.writeTo(it) }; doc.close()
+                runOnUiThread {
+                    isBusy = false
+                    if (!isFinishing && !isDestroyed) {
+                        val u = FileProvider.getUriForFile(this, "${packageName}.fileprovider", pdf)
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "application/pdf"; putExtra(Intent.EXTRA_STREAM, u); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }, "Share PDF"))
+                    }
+                }
+            } catch (e: Exception) { runOnUiThread { isBusy = false; Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show() } }
+        }
+    }
+
+    private fun setupCards() {
+        findViewById<MaterialCardView>(R.id.cardPhotoCompress).setOnClickListener { startActivity(Intent(this, PhotoStudioActivity::class.java).apply { putExtra("MODE", "COMPRESS") }) }
+        findViewById<MaterialCardView>(R.id.cardExamPhoto).setOnClickListener { startActivity(Intent(this, PhotoStudioActivity::class.java).apply { putExtra("MODE", "STAMP_SIGN") }) }
+        findViewById<MaterialCardView>(R.id.cardImgToPdf).setOnClickListener { startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "SPLIT_PDF") }) }
+        findViewById<MaterialCardView>(R.id.cardIdMerger).setOnClickListener { startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "ID_MERGE") }) }
+        findViewById<MaterialCardView>(R.id.cardPdfTools).setOnClickListener { startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "PDF_TOOLS") }) }
+        findViewById<MaterialCardView>(R.id.cardIdVault).setOnClickListener { startActivity(Intent(this, VaultActivity::class.java)) }
+    }
+
+    private fun updateLang() {
+        tvTabDocs.text = if (isHindi) "फाइलें" else "Docs"
+        tvTabTools.text = if (isHindi) "टूल्स" else "Tools"
+        findViewById<TextView>(R.id.tvToolsHeading).text = if (isHindi) "सभी डॉक्यूमेंट और PDF टूल्स" else "ALL DOCUMENT & PDF TOOLS"
+        findViewById<TextView>(R.id.tvTool1).text = if (isHindi) "फोटो साइज कम\nकरें (KB)" else "Photo & Image\nCompress (KB)"
+        findViewById<TextView>(R.id.tvTool2).text = if (isHindi) "मोहर व हस्ताक्षर\n(Stamp & Sign)" else "Signature &\nCustom Stamp"
+        findViewById<TextView>(R.id.tvTool3).text = if (isHindi) "PDF से पन्ने\nनिकालें (Split)" else "Split / Extract\nPDF Pages"
+        findViewById<TextView>(R.id.tvTool4).text = if (isHindi) "आधार/ID दोनों\nसाइड एक पेज पर" else "ID Card Front\n& Back Merger"
+        findViewById<TextView>(R.id.tvTool5).text = if (isHindi) "PDF कंप्रेस,\nमर्ज व लॉक" else "PDF Compress,\nMerge & Lock"
+        findViewById<TextView>(R.id.tvTool6).text = if (isHindi) "मेरा ID वॉल्ट\n(फिंगरप्रिंट)" else "My ID Vault\n(Fingerprint)"
+        loadDocs()
+    }
+}
