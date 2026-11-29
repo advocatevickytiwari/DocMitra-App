@@ -69,10 +69,11 @@ class PdfIdStudioActivity : AppCompatActivity() {
     private var selectedPdfUri: Uri? = null
     private var selectedPdfOrigKb = 0
     private var selectedPdfTotalPages = 0
-    private var pdfQualityPercent = 60
+    private var targetSliderKb = 200
     private val mergePdfUris = ArrayList<Uri>()
     private var tvPdfToolStatus: TextView? = null
     private var tvPdfSliderLabel: TextView? = null
+    private var sbPdfTargetKb: SeekBar? = null
     private var etPageRange: EditText? = null
 
     private val camPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -100,10 +101,15 @@ class PdfIdStudioActivity : AppCompatActivity() {
             val info = getPdfInfo(uri)
             selectedPdfTotalPages = info.first
             selectedPdfOrigKb = info.second
+            val maxKb = selectedPdfOrigKb.coerceAtLeast(100)
+            targetSliderKb = (maxKb / 2).coerceIn(50, maxKb)
+            sbPdfTargetKb?.max = (maxKb - 50).coerceAtLeast(50)
+            sbPdfTargetKb?.progress = (targetSliderKb - 50).coerceAtLeast(0)
+            tvPdfSliderLabel?.text = "Target Size: $targetSliderKb KB (Original: ${selectedPdfOrigKb} KB)"
             tvPdfToolStatus?.text = if (mode == "SPLIT_PDF") {
                 "PDF Loaded: ${info.first} Pages (${info.second} KB)\nEnter page numbers below (e.g. 1, 3, 5-8)"
             } else {
-                "PDF: ${info.first} Page(s) • Size: ${info.second} KB\nTap 100KB / 200KB / 500KB / 1MB or use slider"
+                "PDF: ${info.first} Page(s) • Size: ${info.second} KB\nTap preset KB button or slide bar below"
             }
         }
     }
@@ -452,26 +458,47 @@ class PdfIdStudioActivity : AppCompatActivity() {
         listOf(100, 200, 500, 1000).forEachIndexed { i, kb ->
             tRow.addView(mkBtn(if (kb == 1000) "1 MB" else "$kb KB", 0xFF334155.toInt(), -1, 11.5f, dp).apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { if (i < 3) marginEnd = dp(5) }
-                setOnClickListener { compressToKb(kb) }
+                setOnClickListener {
+                    targetSliderKb = kb
+                    sbPdfTargetKb?.progress = (kb - 50).coerceIn(0, sbPdfTargetKb?.max ?: 950)
+                    tvPdfSliderLabel?.text = "Target Size: $kb KB"
+                    compressToKb(kb, false)
+                }
             })
         }
         body.addView(tRow)
 
-        tvPdfSliderLabel = TextView(this).apply { text = "Manual Quality: 60%"; textSize = 12f; setTextColor(0xFF334155.toInt()) }
+        tvPdfSliderLabel = TextView(this).apply {
+            text = "Target Size: 200 KB (Slide to adjust KB)"
+            textSize = 12.5f; setTypeface(null, Typeface.BOLD); setTextColor(0xFF0F172A.toInt())
+        }
         body.addView(tvPdfSliderLabel)
 
-        body.addView(SeekBar(this).apply {
-            max = 95; progress = 60; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+        sbPdfTargetKb = SeekBar(this).apply {
+            max = 950
+            progress = 150
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { pdfQualityPercent = p.coerceIn(15, 95); tvPdfSliderLabel?.text = "Manual Quality: $pdfQualityPercent%" }
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                    targetSliderKb = p + 50
+                    val origTxt = if (selectedPdfOrigKb > 0) " (Original: $selectedPdfOrigKb KB)" else ""
+                    tvPdfSliderLabel?.text = "Target Size: $targetSliderKb KB$origTxt"
+                }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
                 override fun onStopTrackingTouch(s: SeekBar?) {}
             })
-        })
+        }
+        body.addView(sbPdfTargetKb)
 
         val cAct = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) } }
-        cAct.addView(mkBtn("✓ Compress & Save", 0xFF14532D.toInt(), -1, 12.5f, dp).apply { layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(6) }; setOnClickListener { runManualPdfComp(false) } })
-        cAct.addView(mkBtn("Compress & Share", 0xFFEA580C.toInt(), -1, 12.5f, dp).apply { layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f); setOnClickListener { runManualPdfComp(true) } })
+        cAct.addView(mkBtn("✓ Compress & Save", 0xFF14532D.toInt(), -1, 12.5f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(6) }
+            setOnClickListener { compressToKb(targetSliderKb, false) }
+        })
+        cAct.addView(mkBtn("Compress & Share", 0xFFEA580C.toInt(), -1, 12.5f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+            setOnClickListener { compressToKb(targetSliderKb, true) }
+        })
         body.addView(cAct)
 
         val mRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) } }
@@ -504,8 +531,8 @@ class PdfIdStudioActivity : AppCompatActivity() {
 
         for (i in 0 until r.pageCount) {
             val pg = r.openPage(i)
-            val w = (pg.width * scale).toInt().coerceAtLeast(360)
-            val h = ((pg.height.toFloat() / pg.width) * w).toInt().coerceAtLeast(480)
+            val w = (pg.width * scale).toInt().coerceAtLeast(280)
+            val h = ((pg.height.toFloat() / pg.width) * w).toInt().coerceAtLeast(380)
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
             pg.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); pg.close()
             val baos = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, qual, baos); bmp.recycle()
@@ -521,28 +548,28 @@ class PdfIdStudioActivity : AppCompatActivity() {
         return out
     }
 
-    private fun compressToKb(targetKb: Int) {
+    private fun compressToKb(targetKb: Int, shareAfter: Boolean) {
         val uri = selectedPdfUri ?: run { Toast.makeText(this, "Select PDF first", Toast.LENGTH_SHORT).show(); return }
         var res: File? = null
-        for ((sc, q) in listOf(Pair(0.8f, 70), Pair(0.65f, 50), Pair(0.48f, 35), Pair(0.36f, 22))) {
+        val steps = listOf(
+            Pair(0.95f, 85),
+            Pair(0.82f, 70),
+            Pair(0.68f, 55),
+            Pair(0.55f, 40),
+            Pair(0.42f, 28),
+            Pair(0.32f, 18)
+        )
+        for ((sc, q) in steps) {
             val f = makeCompPdf(uri, sc, q) ?: continue
             res = f
             if (f.length() / 1024L <= targetKb) break
         }
         res?.let {
             val kb = (it.length() / 1024L).toInt().coerceAtLeast(1)
-            tvPdfToolStatus?.text = "Original: ${selectedPdfOrigKb} KB → New: $kb KB (Saved in App!)"
-            Toast.makeText(this, "Compressed to $kb KB!", Toast.LENGTH_SHORT).show()
+            tvPdfToolStatus?.text = "Original: ${selectedPdfOrigKb} KB → New: $kb KB (Target: $targetKb KB)"
+            if (shareAfter) sharePdf(it)
+            else Toast.makeText(this, "Saved ($kb KB) in App!", Toast.LENGTH_SHORT).show()
         }
-    }
-
-    private fun runManualPdfComp(share: Boolean) {
-        val uri = selectedPdfUri ?: run { Toast.makeText(this, "Select PDF first", Toast.LENGTH_SHORT).show(); return }
-        val sc = (0.35f + (pdfQualityPercent / 100f) * 0.65f).coerceIn(0.35f, 1.0f)
-        val out = makeCompPdf(uri, sc, pdfQualityPercent) ?: return
-        val kb = (out.length() / 1024L).toInt().coerceAtLeast(1)
-        tvPdfToolStatus?.text = "Original: ${selectedPdfOrigKb} KB → New: $kb KB"
-        if (share) sharePdf(out) else Toast.makeText(this, "Saved ($kb KB) in App!", Toast.LENGTH_SHORT).show()
     }
 
     private fun mergePdfs() {
