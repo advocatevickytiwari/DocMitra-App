@@ -9,7 +9,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
-import android.media.MediaActionSound
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -50,7 +49,6 @@ class MainActivity : AppCompatActivity() {
     private var searchQuery = ""
     private var targetFolder: String? = null
     private var tempCamFile: File? = null
-    private var shutter: MediaActionSound? = null
     @Volatile private var isBusy = false
     private val bgExec = Executors.newSingleThreadExecutor()
 
@@ -71,7 +69,6 @@ class MainActivity : AppCompatActivity() {
     private val directCam = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val f = tempCamFile
         if (ok && f != null && f.exists() && f.length() > 0) {
-            playClick()
             val u = FileProvider.getUriForFile(this, "${packageName}.fileprovider", f)
             openStudio(arrayListOf(u.toString()))
         } else targetFolder = null
@@ -89,7 +86,6 @@ class MainActivity : AppCompatActivity() {
         if (res.resultCode == Activity.RESULT_OK) {
             val pages = GmsDocumentScanningResult.fromActivityResultIntent(res.data)?.pages
             if (!pages.isNullOrEmpty()) {
-                playClick()
                 val list = ArrayList<String>()
                 for ((i, p) in pages.withIndex()) copyToCache(p.imageUri, "s_${System.currentTimeMillis()}_$i.jpg")?.let { list.add(it.toString()) }
                 if (list.isNotEmpty()) openStudio(list) else targetFolder = null
@@ -100,7 +96,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        try { shutter = MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) } } catch (_: Exception) {}
         setContentView(R.layout.activity_main)
 
         recentDocsContainer = findViewById(R.id.recentDocsContainer)
@@ -139,9 +134,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); switchTab(true); loadDocs() }
     override fun onResume() { super.onResume(); loadDocs() }
-    override fun onDestroy() { super.onDestroy(); try { shutter?.release() } catch (_: Exception) {}; bgExec.shutdownNow() }
-
-    private fun playClick() { try { shutter?.play(MediaActionSound.SHUTTER_CLICK) } catch (_: Exception) {} }
+    override fun onDestroy() { super.onDestroy(); bgExec.shutdownNow() }
 
     private fun openDirectCam() {
         try {
