@@ -204,7 +204,8 @@
                             <ImageView
                                 android:layout_width="32dp"
                                 android:layout_height="32dp"
-                                android:src="@drawable/ic_tool_compress_3d" />
+                                android:src="@android:drawable/ic_menu_crop"
+                                app:tint="#EA580C" />
 
                             <TextView
                                 android:id="@+id/tvTool1"
@@ -238,7 +239,8 @@
                             <ImageView
                                 android:layout_width="32dp"
                                 android:layout_height="32dp"
-                                android:src="@drawable/ic_tool_stamp_3d" />
+                                android:src="@android:drawable/ic_menu_edit"
+                                app:tint="#14532D" />
 
                             <TextView
                                 android:id="@+id/tvTool2"
@@ -279,7 +281,8 @@
                             <ImageView
                                 android:layout_width="32dp"
                                 android:layout_height="32dp"
-                                android:src="@drawable/ic_tool_pdf_3d" />
+                                android:src="@android:drawable/ic_menu_agenda"
+                                app:tint="#EA580C" />
 
                             <TextView
                                 android:id="@+id/tvTool3"
@@ -313,7 +316,8 @@
                             <ImageView
                                 android:layout_width="32dp"
                                 android:layout_height="32dp"
-                                android:src="@drawable/ic_tool_id_3d" />
+                                android:src="@android:drawable/ic_menu_gallery"
+                                app:tint="#14532D" />
 
                             <TextView
                                 android:id="@+id/tvTool4"
@@ -353,7 +357,8 @@
                             <ImageView
                                 android:layout_width="32dp"
                                 android:layout_height="32dp"
-                                android:src="@drawable/ic_tool_pdf_3d" />
+                                android:src="@android:drawable/ic_menu_save"
+                                app:tint="#EA580C" />
 
                             <TextView
                                 android:id="@+id/tvTool5"
