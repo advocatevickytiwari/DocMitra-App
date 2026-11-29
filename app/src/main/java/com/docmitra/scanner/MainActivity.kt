@@ -71,6 +71,7 @@ class MainActivity : AppCompatActivity() {
     private val directCam = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val f = tempCamFile
         if (ok && f != null && f.exists() && f.length() > 0) {
+            playClick()
             val u = FileProvider.getUriForFile(this, "${packageName}.fileprovider", f)
             openStudio(arrayListOf(u.toString()))
         } else targetFolder = null
@@ -88,6 +89,7 @@ class MainActivity : AppCompatActivity() {
         if (res.resultCode == Activity.RESULT_OK) {
             val pages = GmsDocumentScanningResult.fromActivityResultIntent(res.data)?.pages
             if (!pages.isNullOrEmpty()) {
+                playClick()
                 val list = ArrayList<String>()
                 for ((i, p) in pages.withIndex()) copyToCache(p.imageUri, "s_${System.currentTimeMillis()}_$i.jpg")?.let { list.add(it.toString()) }
                 if (list.isNotEmpty()) openStudio(list) else targetFolder = null
@@ -121,7 +123,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btnQuickGallery).setOnClickListener { targetFolder = null; galMulti.launch("image/*") }
         btnSortDocs.setOnClickListener { sortByName = !sortByName; btnSortDocs.text = if (sortByName) "⇅ Sort: Name" else "⇅ Sort: Recent"; loadDocs() }
         findViewById<MaterialCardView>(R.id.cardCamScan).setOnClickListener {
-            if (!isBusy) { targetFolder = null; playClick(); startMlScanner() }
+            if (!isBusy) { targetFolder = null; startMlScanner() }
         }
         findViewById<LinearLayout>(R.id.navTabDocs).setOnClickListener { switchTab(true) }
         findViewById<LinearLayout>(R.id.navTabTools).setOnClickListener { switchTab(false) }
@@ -169,7 +171,6 @@ class MainActivity : AppCompatActivity() {
     } catch (_: Exception) { null }
 
     private fun openStudio(uris: ArrayList<String>) {
-        playClick()
         startActivity(Intent(this, ScanPreviewActivity::class.java).apply {
             putStringArrayListExtra("SCAN_URIS", uris)
             putExtra("TARGET_PROJECT_DIR", targetFolder)
@@ -271,7 +272,7 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this).setTitle(dir.name).setItems(arrayOf("Open & Edit", "+ Add Pages", "Rename", "Share PDF", "Delete")) { _, w ->
             when (w) {
                 0 -> startActivity(Intent(this, DocumentViewerActivity::class.java).apply { putExtra("PROJECT_DIR_PATH", dir.absolutePath) })
-                1 -> { targetFolder = dir.absolutePath; playClick(); startMlScanner() }
+                1 -> { targetFolder = dir.absolutePath; startMlScanner() }
                 2 -> {
                     val et = EditText(this).apply { setText(dir.name) }
                     AlertDialog.Builder(this).setTitle("Rename").setView(et).setPositiveButton("Save") { _, _ ->
