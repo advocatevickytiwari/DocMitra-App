@@ -10,9 +10,13 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.ImageView
@@ -93,6 +97,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(R.layout.activity_main)
+        styleAppTitle(window.decorView)
 
         recentDocsContainer = findViewById(R.id.recentDocsContainer)
         tvAllDocsCount = findViewById(R.id.tvAllDocsCount)
@@ -121,6 +126,16 @@ class MainActivity : AppCompatActivity() {
         setupCards()
         switchTab(true)
         loadDocs()
+    }
+
+    private fun styleAppTitle(v: View) {
+        if (v is TextView && v.text?.toString() == "DocMitra") {
+            val sp = SpannableString("DocMitra")
+            sp.setSpan(ForegroundColorSpan(0xFFFDBA74.toInt()), 0, 3, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            v.text = sp
+        } else if (v is ViewGroup) {
+            for (i in 0 until v.childCount) styleAppTitle(v.getChildAt(i))
+        }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); switchTab(true); loadDocs() }
