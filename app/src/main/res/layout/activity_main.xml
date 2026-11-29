@@ -160,7 +160,6 @@
             android:id="@+id/viewToolsTab"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clipToPadding="false"
             android:padding="12dp"
             android:visibility="gone">
 
@@ -189,12 +188,11 @@
                     <com.google.android.material.card.MaterialCardView
                         android:id="@+id/cardPhotoCompress"
                         android:layout_width="0dp"
-                        android:layout_height="108dp"
+                        android:layout_height="104dp"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         app:cardBackgroundColor="#FFFFFF"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="2dp">
+                        app:cardCornerRadius="12dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -224,12 +222,11 @@
                     <com.google.android.material.card.MaterialCardView
                         android:id="@+id/cardExamPhoto"
                         android:layout_width="0dp"
-                        android:layout_height="108dp"
+                        android:layout_height="104dp"
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
                         app:cardBackgroundColor="#FFFFFF"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="2dp">
+                        app:cardCornerRadius="12dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -266,12 +263,11 @@
                     <com.google.android.material.card.MaterialCardView
                         android:id="@+id/cardImgToPdf"
                         android:layout_width="0dp"
-                        android:layout_height="108dp"
+                        android:layout_height="104dp"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         app:cardBackgroundColor="#FFFFFF"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="2dp">
+                        app:cardCornerRadius="12dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -301,12 +297,11 @@
                     <com.google.android.material.card.MaterialCardView
                         android:id="@+id/cardIdMerger"
                         android:layout_width="0dp"
-                        android:layout_height="108dp"
+                        android:layout_height="104dp"
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
                         app:cardBackgroundColor="#FFFFFF"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="2dp">
+                        app:cardCornerRadius="12dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -342,12 +337,11 @@
                     <com.google.android.material.card.MaterialCardView
                         android:id="@+id/cardPdfTools"
                         android:layout_width="0dp"
-                        android:layout_height="108dp"
+                        android:layout_height="104dp"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         app:cardBackgroundColor="#FFFFFF"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="2dp">
+                        app:cardCornerRadius="12dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -359,7 +353,7 @@
                             <ImageView
                                 android:layout_width="32dp"
                                 android:layout_height="32dp"
-                                android:src="@drawable/ic_tool_merge_3d" />
+                                android:src="@drawable/ic_tool_pdf_3d" />
 
                             <TextView
                                 android:id="@+id/tvTool5"
@@ -377,12 +371,11 @@
                     <com.google.android.material.card.MaterialCardView
                         android:id="@+id/cardIdVault"
                         android:layout_width="0dp"
-                        android:layout_height="108dp"
+                        android:layout_height="104dp"
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
                         app:cardBackgroundColor="#FFFFFF"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="2dp">
+                        app:cardCornerRadius="12dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -394,7 +387,8 @@
                             <ImageView
                                 android:layout_width="32dp"
                                 android:layout_height="32dp"
-                                android:src="@drawable/ic_tool_vault_3d" />
+                                android:src="@android:drawable/ic_lock_idle_lock"
+                                app:tint="#14532D" />
 
                             <TextView
                                 android:id="@+id/tvTool6"
