@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -112,31 +113,30 @@ class ScanPreviewActivity : AppCompatActivity() {
                         }
                     }
                     runOnUiThread {
-                        if (isFinishing || isDestroyed || newOrig.isEmpty()) return@runOnUiThread
-                        if (isRetakeMode && originalBitmaps.isNotEmpty()) {
-                            originalBitmaps[currentIndex] = newOrig[0]
-                            editedBitmaps[currentIndex] = newEdit[0]
-                            pageFilterModes[currentIndex] = 0
-                            pageBrightness[currentIndex] = 0f
-                            pageContrast[currentIndex] = 1f
-                        } else {
-                            if (replacePageName != null) {
+                        if (!isFinishing && !isDestroyed && newOrig.isNotEmpty()) {
+                            if (isRetakeMode && originalBitmaps.isNotEmpty()) {
+                                originalBitmaps[currentIndex] = newOrig[0]
+                                editedBitmaps[currentIndex] = newEdit[0]
+                                pageFilterModes[currentIndex] = 0
+                                pageBrightness[currentIndex] = 0f
+                                pageContrast[currentIndex] = 1f
+                            } else {
                                 replacePageName = null
                                 expectedOrigSha256 = null
                                 expectedOrigSize = -1L
+                                for (i in newOrig.indices) {
+                                    originalBitmaps.add(newOrig[i])
+                                    editedBitmaps.add(newEdit[i])
+                                    pageFilterModes.add(0)
+                                    pageBrightness.add(0f)
+                                    pageContrast.add(1f)
+                                }
+                                currentIndex = originalBitmaps.size - 1
                             }
-                            for (i in newOrig.indices) {
-                                originalBitmaps.add(newOrig[i])
-                                editedBitmaps.add(newEdit[i])
-                                pageFilterModes.add(0)
-                                pageBrightness.add(0f)
-                                pageContrast.add(1f)
-                            }
-                            currentIndex = originalBitmaps.size - 1
+                            syncSlidersToCurrentPage()
+                            updatePageDisplay()
+                            rebuildFilterThumbnails()
                         }
-                        syncSlidersToCurrentPage()
-                        updatePageDisplay()
-                        rebuildFilterThumbnails()
                     }
                 }.start()
             }
@@ -331,7 +331,7 @@ class ScanPreviewActivity : AppCompatActivity() {
             text = "Apply to all pages"
             textSize = 11.5f
             setTextColor(0xFFE4E4E7.toInt())
-            buttonTintList = android.content.res.ColorStateList.valueOf(0xFFEA580C.toInt())
+            buttonTintList = ColorStateList.valueOf(0xFFEA580C.toInt())
         }
 
         navAndApplyRow.addView(btnPrev)
@@ -434,7 +434,6 @@ class ScanPreviewActivity : AppCompatActivity() {
                 setOnClickListener {
                     if (editedBitmaps.isNotEmpty() && !isSavingInProgress) onClick()
                 }
-
                 val tvIcon = TextView(this@ScanPreviewActivity).apply {
                     text = icon
                     textSize = 15f
@@ -455,13 +454,13 @@ class ScanPreviewActivity : AppCompatActivity() {
 
         bottomToolbar.addView(makeBottomTool("📷", "Retake") {
             isRetakeMode = true
-            launchScannerForMore(pageLimit = 1)
+            launchScannerForMore(1)
         })
 
         if (replacePageName == null) {
             bottomToolbar.addView(makeBottomTool("➕", "Add") {
                 isRetakeMode = false
-                launchScannerForMore(pageLimit = 20)
+                launchScannerForMore(20)
             })
         }
 
@@ -524,22 +523,798 @@ class ScanPreviewActivity : AppCompatActivity() {
             }
 
             runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                tvLoadingBanner.visibility = View.GONE
-                if (loadedOrig.isEmpty()) {
-                    Toast.makeText(this, "Could not load photo, please try again", Toast.LENGTH_SHORT).show()
-                    finish()
-                } else {
-                    originalBitmaps.addAll(loadedOrig)
-                    editedBitmaps.addAll(loadedEdit)
-                    repeat(loadedOrig.size) {
-                        pageFilterModes.add(initialFilterMode)
-                        pageBrightness.add(0f)
-                        pageContrast.add(1f)
+                if (!isFinishing && !isDestroyed) {
+                    tvLoadingBanner.visibility = View.GONE
+                    if (loadedOrig.isEmpty()) {
+                        Toast.makeText(this, "Could not load photo, please try again", Toast.LENGTH_SHORT).show()
+                        finish()
+                    } else {
+                        originalBitmaps.addAll(loadedOrig)
+                        editedBitmaps.addAll(loadedEdit)
+                        repeat(loadedOrig.size) {
+                            pageFilterModes.add(initialFilterMode)
+                            pageBrightness.add(0f)
+                            pageContrast.add(1f)
+                        }
+                        updatePageDisplay()
+                        rebuildFilterThumbnails()
                     }
-                    updatePageDisplay()
-                    rebuildFilterThumbnails()
                 }
             }
         }.start()
     }
+
+    private fun makeZeroClipButton(
+        label: String,
+        bgColor: Int,
+        txtColor: Int,
+        txtSize: Float,
+        dp: (Int) -> Int
+    ): MaterialButton {
+        return MaterialButton(this).apply {
+            text = label
+            textSize = txtSize
+            isAllCaps = false
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            minWidth = 0
+            minimumWidth = 0
+            insetTop = 0
+            insetBottom = 0
+            setPadding(dp(4), 0, dp(4), 0)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(txtColor)
+            setBackgroundColor(bgColor)
+        }
+    }
+
+    private fun decodeUltraHdUri(uri: Uri, maxDim: Int): Bitmap? {
+        if (uri.scheme != "content") return null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= maxDim || bounds.outHeight / (sample * 2) >= maxDim) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inDither = false
+                inPreferQualityOverSpeed = true
+            }
+            val decoded = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+            val big = max(decoded.width, decoded.height)
+            if (big > maxDim) {
+                val ratio = maxDim.toFloat() / big.toFloat()
+                val scaled = Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * ratio).toInt().coerceAtLeast(1),
+                    (decoded.height * ratio).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== decoded) decoded.recycle()
+                scaled
+            } else {
+                decoded
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun sharpenDocumentText(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w < 10 || h < 10) return src
+
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val outPixels = pixels.copyOf()
+
+        for (y in 1 until h - 1) {
+            val rowOffset = y * w
+            val prevOffset = (y - 1) * w
+            val nextOffset = (y + 1) * w
+            for (x in 1 until w - 1) {
+                val idx = rowOffset + x
+                val c = pixels[idx]
+                val top = pixels[prevOffset + x]
+                val bot = pixels[nextOffset + x]
+                val left = pixels[idx - 1]
+                val right = pixels[idx + 1]
+
+                val cR = (c shr 16) and 0xFF
+                val cG = (c shr 8) and 0xFF
+                val cB = c and 0xFF
+
+                val avgR = (((top shr 16) and 0xFF) + ((bot shr 16) and 0xFF) + ((left shr 16) and 0xFF) + ((right shr 16) and 0xFF)) shr 2
+                val avgG = (((top shr 8) and 0xFF) + ((bot shr 8) and 0xFF) + ((left shr 8) and 0xFF) + ((right shr 8) and 0xFF)) shr 2
+                val avgB = ((top and 0xFF) + (bot and 0xFF) + (left and 0xFF) + (right and 0xFF)) shr 2
+
+                val sharpR = (cR + ((cR - avgR) * 3) / 2).coerceIn(0, 255)
+                val sharpG = (cG + ((cG - avgG) * 3) / 2).coerceIn(0, 255)
+                val sharpB = (cB + ((cB - avgB) * 3) / 2).coerceIn(0, 255)
+
+                outPixels[idx] = (0xFF shl 24) or (sharpR shl 16) or (sharpG shl 8) or sharpB
+            }
+        }
+
+        return Bitmap.createBitmap(outPixels, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun syncSlidersToCurrentPage() {
+        if (pageBrightness.isEmpty()) return
+        val b = pageBrightness[currentIndex]
+        val c = pageContrast[currentIndex]
+        sbBrightness.progress = (((b + 60f) / 120f) * 100f).toInt().coerceIn(0, 100)
+        sbContrast.progress = (((c - 0.6f) / 0.9f) * 100f).toInt().coerceIn(0, 100)
+    }
+
+    private fun applyCurrentToneAdjustments() {
+        val extraBright = ((sbBrightness.progress - 50) / 50f) * 60f
+        val extraContrast = 1f + ((sbContrast.progress - 50) / 50f) * 0.45f
+
+        if (cbApplyToAll.isChecked) {
+            for (i in originalBitmaps.indices) {
+                pageBrightness[i] = extraBright
+                pageContrast[i] = extraContrast
+                editedBitmaps[i] = renderFilteredPage(originalBitmaps[i], pageFilterModes[i], extraBright, extraContrast)
+            }
+        } else {
+            pageBrightness[currentIndex] = extraBright
+            pageContrast[currentIndex] = extraContrast
+            editedBitmaps[currentIndex] = renderFilteredPage(originalBitmaps[currentIndex], pageFilterModes[currentIndex], extraBright, extraContrast)
+        }
+        ivPreview.setImageBitmap(editedBitmaps[currentIndex])
+    }
+
+    private fun rebuildFilterThumbnails() {
+        if (originalBitmaps.isEmpty()) return
+        filterThumbRow.removeAllViews()
+
+        val base = originalBitmaps[currentIndex]
+        val thumbW = 130
+        val thumbH = (base.height.toFloat() / base.width.toFloat().coerceAtLeast(1f) * thumbW)
+            .toInt().coerceIn(110, 170)
+        val tinySrc = Bitmap.createScaledBitmap(base, thumbW, thumbH, true)
+
+        val selectedMode = pageFilterModes[currentIndex]
+        val density = resources.displayMetrics.density
+        val dp = { v: Int -> (v * density).toInt() }
+
+        for (modeIdx in filterNames.indices) {
+            val isSelected = (modeIdx == selectedMode)
+            val card = MaterialCardView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(78), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(8)
+                }
+                radius = 8f * density
+                cardElevation = 0f
+                setCardBackgroundColor(if (isSelected) 0xFF14532D.toInt() else 0xFF3F3F46.toInt())
+                strokeColor = if (isSelected) 0xFFEA580C.toInt() else 0xFF52525B.toInt()
+                strokeWidth = (2f * density).toInt()
+            }
+
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+            }
+
+            val ivThumb = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(64)
+                )
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(renderFilteredPage(tinySrc, modeIdx, 0f, 1f, skipHeavySharpen = true))
+            }
+
+            val tvName = TextView(this).apply {
+                text = filterNames[modeIdx]
+                textSize = 10f
+                maxLines = 1
+                gravity = Gravity.CENTER
+                setTextColor(0xFFFFFFFF.toInt())
+                setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+                setPadding(dp(2), dp(3), dp(2), dp(3))
+            }
+
+            col.addView(ivThumb)
+            col.addView(tvName)
+            card.addView(col)
+
+            card.setOnClickListener {
+                if (isSavingInProgress) return@setOnClickListener
+                if (cbApplyToAll.isChecked) {
+                    for (i in originalBitmaps.indices) {
+                        pageFilterModes[i] = modeIdx
+                        editedBitmaps[i] = renderFilteredPage(
+                            originalBitmaps[i],
+                            modeIdx,
+                            pageBrightness[i],
+                            pageContrast[i]
+                        )
+                    }
+                    Toast.makeText(this, "Applied '${filterNames[modeIdx]}' to all pages", Toast.LENGTH_SHORT).show()
+                } else {
+                    pageFilterModes[currentIndex] = modeIdx
+                    editedBitmaps[currentIndex] = renderFilteredPage(
+                        originalBitmaps[currentIndex],
+                        modeIdx,
+                        pageBrightness[currentIndex],
+                        pageContrast[currentIndex]
+                    )
+                }
+                ivPreview.setImageBitmap(editedBitmaps[currentIndex])
+                rebuildFilterThumbnails()
+            }
+
+            filterThumbRow.addView(card)
+        }
+    }
+
+    private fun renderFilteredPage(
+        src: Bitmap,
+        mode: Int,
+        extraBright: Float,
+        extraContrast: Float,
+        skipHeavySharpen: Boolean = false
+    ): Bitmap {
+        val workingSrc = if (!skipHeavySharpen && mode != 2 && src.width >= 400) {
+            sharpenDocumentText(src)
+        } else {
+            src
+        }
+
+        val out = Bitmap.createBitmap(workingSrc.width, workingSrc.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        val cm = ColorMatrix()
+        var baseContrast = 1.0f
+        var baseBrightness = 0f
+
+        when (mode) {
+            0 -> {
+                cm.setSaturation(1.15f)
+                baseContrast = 1.44f
+                baseBrightness = 22f
+            }
+            1 -> {
+                cm.setSaturation(1.1f)
+                baseContrast = 1.52f
+                baseBrightness = 34f
+            }
+            2 -> {
+                cm.setSaturation(1.0f)
+                baseContrast = 1.0f
+                baseBrightness = 0f
+            }
+            3 -> {
+                cm.setSaturation(1.32f)
+                baseContrast = 1.38f
+                baseBrightness = 14f
+            }
+            4 -> {
+                cm.setSaturation(0.15f)
+                baseContrast = 1.72f
+                baseBrightness = 24f
+            }
+            5 -> {
+                cm.setSaturation(0f)
+                baseContrast = 1.78f
+                baseBrightness = 18f
+            }
+        }
+
+        val finalContrast = (baseContrast * extraContrast).coerceIn(0.4f, 2.8f)
+        val finalBrightness = baseBrightness + extraBright
+        val translate = (-.5f * finalContrast + .5f) * 255f + finalBrightness
+
+        val tone = ColorMatrix(
+            floatArrayOf(
+                finalContrast, 0f, 0f, 0f, translate,
+                0f, finalContrast, 0f, 0f, translate,
+                0f, 0f, finalContrast, 0f, translate,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        cm.postConcat(tone)
+        paint.colorFilter = ColorMatrixColorFilter(cm)
+        canvas.drawBitmap(workingSrc, 0f, 0f, paint)
+        if (workingSrc !== src) workingSrc.recycle()
+        return out
+    }
+
+    private fun rotateCurrentPageLeft() {
+        val m = Matrix().apply { postRotate(-90f) }
+        val orig = originalBitmaps[currentIndex]
+        val rotOrig = Bitmap.createBitmap(orig, 0, 0, orig.width, orig.height, m, true)
+        originalBitmaps[currentIndex] = rotOrig
+        editedBitmaps[currentIndex] = renderFilteredPage(
+            rotOrig,
+            pageFilterModes[currentIndex],
+            pageBrightness[currentIndex],
+            pageContrast[currentIndex]
+        )
+        ivPreview.setImageBitmap(editedBitmaps[currentIndex])
+        rebuildFilterThumbnails()
+    }
+
+    private fun openPerspectiveWarpCropDialog() {
+        val currentOrig = originalBitmaps[currentIndex]
+        val density = resources.displayMetrics.density
+        val dp = { v: Int -> (v * density).toInt() }
+
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0F172A.toInt())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+
+        val tipTv = TextView(this).apply {
+            text = "Drag any corner (Magnifier zoom appears above finger)"
+            textSize = 11.5f
+            setTextColor(0xFFE2E8F0.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(6))
+        }
+
+        val cropView = PerspectiveMagnifierCropView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(360)
+            )
+            setSourceBitmap(currentOrig)
+        }
+
+        var dlg: AlertDialog? = null
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+
+        val btnReset = makeZeroClipButton("Reset Corners", 0xFF334155.toInt(), 0xFFFFFFFF.toInt(), 12f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) }
+            setOnClickListener { cropView.resetCorners() }
+        }
+
+        val btnApply = makeZeroClipButton("✓ Straighten & Apply", 0xFF14532D.toInt(), 0xFFFFFFFF.toInt(), 12.5f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1.3f)
+            setOnClickListener {
+                val warped = cropView.extractWarpedFlatBitmap()
+                originalBitmaps[currentIndex] = warped
+                editedBitmaps[currentIndex] = renderFilteredPage(
+                    warped,
+                    pageFilterModes[currentIndex],
+                    pageBrightness[currentIndex],
+                    pageContrast[currentIndex]
+                )
+                ivPreview.setImageBitmap(editedBitmaps[currentIndex])
+                rebuildFilterThumbnails()
+                dlg?.dismiss()
+            }
+        }
+
+        btnRow.addView(btnReset)
+        btnRow.addView(btnApply)
+        wrapper.addView(tipTv)
+        wrapper.addView(cropView)
+        wrapper.addView(btnRow)
+
+        dlg = AlertDialog.Builder(this)
+            .setTitle("Perspective Auto-Straighten Crop")
+            .setView(wrapper)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dlg.show()
+    }
+
+    private fun launchScannerForMore(pageLimit: Int) {
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(pageLimit)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+
+        GmsDocumentScanning.getClient(options).getStartScanIntent(this)
+            .addOnSuccessListener { intentSender ->
+                extraScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+            }
+    }
+
+    private fun updatePageDisplay() {
+        if (editedBitmaps.isEmpty()) return
+        ivPreview.setImageBitmap(editedBitmaps[currentIndex])
+        tvPageIndicator.text = "${currentIndex + 1}/${editedBitmaps.size}"
+    }
+
+    private fun getSecureProjectsRoot(): File {
+        val dir = File(filesDir, "DocMitra/Projects")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    private fun sanitizeFileName(raw: String, fallback: String): String {
+        val cleaned = raw.replace("[^a-zA-Z0-9\\u0900-\\u097F_\\- ]".toRegex(), "")
+            .replace("..", "")
+            .trim()
+            .take(50)
+        return cleaned.ifEmpty { fallback }
+    }
+
+    private fun setSavingUiState(saving: Boolean) {
+        isSavingInProgress = saving
+        btnDone.isEnabled = !saving
+        btnShareQuick.isEnabled = !saving
+        tvLoadingBanner.text = "Saving Safely..."
+        tvLoadingBanner.visibility = if (saving) View.VISIBLE else View.GONE
+    }
+
+    private fun saveProjectAndFinish(shareImmediately: Boolean) {
+        if (isSavingInProgress) return
+        setSavingUiState(true)
+
+        val bitmapsSnapshot = ArrayList(editedBitmaps)
+        val rawTitle = etDocTitle.text.toString()
+        val targetFolderSnapshot = validatedTargetFolder
+        val targetReplaceName = replacePageName
+        val origShaSnapshot = expectedOrigSha256
+        val origSizeSnapshot = expectedOrigSize
+
+        ProjectStorageLockManager.storageExecutor.execute {
+            try {
+                val projectDir: File = if (targetFolderSnapshot != null) {
+                    targetFolderSnapshot
+                } else {
+                    val fallback = "Doc_${SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())}"
+                    val cleanName = sanitizeFileName(rawTitle, fallback)
+                    File(getSecureProjectsRoot(), cleanName).apply {
+                        if (!exists()) mkdirs()
+                    }
+                }
+
+                if (targetReplaceName != null &&
+                    origShaSnapshot != null &&
+                    origSizeSnapshot > 0L &&
+                    bitmapsSnapshot.size == 1
+                ) {
+                    val encodedBytes = ProjectStorageLockManager.encodeBitmapToValidatedJpegBytes(bitmapsSnapshot[0], 96)
+                    val res = ProjectStorageLockManager.replacePageWithWal(
+                        projectDir = projectDir,
+                        targetPageName = targetReplaceName,
+                        newJpegBytes = encodedBytes,
+                        expectedOrigSha256 = origShaSnapshot,
+                        expectedOrigSize = origSizeSnapshot
+                    )
+
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            setSavingUiState(false)
+                            when (res.status) {
+                                ProjectStorageLockManager.ReplaceStatus.SUCCESS -> {
+                                    saveCopiesToGalleryQuietly(bitmapsSnapshot)
+                                    Toast.makeText(this, "Page updated safely!", Toast.LENGTH_SHORT).show()
+                                    completePostSaveNavigation(projectDir, shareImmediately)
+                                }
+                                ProjectStorageLockManager.ReplaceStatus.CONFLICT_ORIGINAL_CHANGED -> {
+                                    AlertDialog.Builder(this)
+                                        .setTitle("Original Page Changed")
+                                        .setMessage("The original page on disk changed while you were editing. Save your edit as a new page instead?")
+                                        .setPositiveButton("Save as New Page") { _, _ ->
+                                            replacePageName = null
+                                            expectedOrigSha256 = null
+                                            expectedOrigSize = -1L
+                                            saveProjectAndFinish(shareImmediately)
+                                        }
+                                        .setNegativeButton("Cancel", null)
+                                        .show()
+                                }
+                                else -> {
+                                    Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    ProjectStorageLockManager.withProjectLock(projectDir) {
+                        ProjectStorageLockManager.recoverProjectIfIdle(projectDir)
+
+                        val existingPages = projectDir.listFiles { f ->
+                            f.isFile && ProjectStorageLockManager.isValidPageFileName(f.name)
+                        }?.sortedBy { it.name } ?: emptyList()
+
+                        var nextNum = existingPages.size + 1
+                        for (bmp in bitmapsSnapshot) {
+                            var pageFile = File(projectDir, String.format(Locale.US, "page_%04d.jpg", nextNum))
+                            while (pageFile.exists()) {
+                                nextNum++
+                                pageFile = File(projectDir, String.format(Locale.US, "page_%04d.jpg", nextNum))
+                            }
+                            val jpegBytes = ProjectStorageLockManager.encodeBitmapToValidatedJpegBytes(bmp, 96)
+                            val stageTmp = File(projectDir, "${pageFile.name}.add.tmp")
+                            if (stageTmp.exists()) stageTmp.delete()
+                            ProjectStorageLockManager.writeBytesWithSync(stageTmp, jpegBytes)
+                            if (!ProjectStorageLockManager.validateJpegStrict(stageTmp)) {
+                                stageTmp.delete()
+                                throw IllegalStateException("Encoded page failed integrity verification")
+                            }
+                            ProjectStorageLockManager.atomicRename(stageTmp, pageFile)
+                            nextNum++
+                        }
+                        ProjectStorageLockManager.syncDirectoryMandatory(projectDir)
+                        projectDir.setLastModified(System.currentTimeMillis())
+                    }
+
+                    saveCopiesToGalleryQuietly(bitmapsSnapshot)
+
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            setSavingUiState(false)
+                            Toast.makeText(this, "Saved Ultra-HD in '${projectDir.name}'!", Toast.LENGTH_SHORT).show()
+                            completePostSaveNavigation(projectDir, shareImmediately)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        setSavingUiState(false)
+                        Toast.makeText(this, "Save error: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun completePostSaveNavigation(projectDir: File, shareImmediately: Boolean) {
+        if (shareImmediately) {
+            val allProjectPages = projectDir.listFiles { f ->
+                f.isFile && ProjectStorageLockManager.isValidPageFileName(f.name)
+            }?.sortedBy { it.name } ?: emptyList()
+
+            val cachePdf = File(cacheDir, "${projectDir.name}.pdf")
+            val pdfDoc = PdfDocument()
+            allProjectPages.forEachIndexed { idx, imgFile ->
+                val b = BitmapFactory.decodeFile(imgFile.absolutePath)
+                if (b != null) {
+                    val info = PdfDocument.PageInfo.Builder(b.width, b.height, idx + 1).create()
+                    val page = pdfDoc.startPage(info)
+                    page.canvas.drawBitmap(b, 0f, 0f, null)
+                    pdfDoc.finishPage(page)
+                    b.recycle()
+                }
+            }
+            FileOutputStream(cachePdf).use { out -> pdfDoc.writeTo(out) }
+            pdfDoc.close()
+
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", cachePdf)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(shareIntent, "Share HD PDF"))
+        } else if (validatedTargetFolder != null) {
+            finish()
+        } else {
+            val homeIntent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(homeIntent)
+            finish()
+        }
+    }
+
+    private fun saveCopiesToGalleryQuietly(bitmaps: List<Bitmap>) {
+        try {
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            for (i in bitmaps.indices) {
+                val fileName = "DocMitra_${stamp}_P${i + 1}.jpg"
+                val bmp = bitmaps[i]
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DocMitra")
+                    }
+                    val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    uri?.let { contentResolver.openOutputStream(it)?.use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 96, out) } }
+                } else {
+                    val picDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "DocMitra")
+                    if (!picDir.exists()) picDir.mkdirs()
+                    FileOutputStream(File(picDir, fileName)).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 96, out) }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private class PerspectiveMagnifierCropView(context: Context) : View(context) {
+        private var srcBmp: Bitmap? = null
+        private val imgRect = RectF()
+        private val corners = Array(4) { PointF() }
+        private var activeCorner = -1
+        private var touchX = 0f
+        private var touchY = 0f
+
+        private val quadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF16A34A.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+        }
+        private val cornerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFEA580C.toInt()
+            style = Paint.Style.FILL
+        }
+        private val cornerRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+
+        fun setSourceBitmap(b: Bitmap) {
+            srcBmp = b
+            resetCorners()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            resetCorners()
+        }
+
+        fun resetCorners() {
+            val b = srcBmp ?: return
+            if (width > 0 && height > 0) {
+                val s = min(width.toFloat() / b.width.toFloat(), height.toFloat() / b.height.toFloat())
+                val dw = b.width * s
+                val dh = b.height * s
+                val l = (width - dw) / 2f
+                val t = (height - dh) / 2f
+                imgRect.set(l, t, l + dw, t + dh)
+
+                val padX = dw * 0.07f
+                val padY = dh * 0.07f
+                corners[0].set(l + padX, t + padY)
+                corners[1].set(l + dw - padX, t + padY)
+                corners[2].set(l + dw - padX, t + dh - padY)
+                corners[3].set(l + padX, t + dh - padY)
+                invalidate()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val b = srcBmp ?: return
+            canvas.drawBitmap(b, null, imgRect, null)
+
+            val path = Path().apply {
+                moveTo(corners[0].x, corners[0].y)
+                lineTo(corners[1].x, corners[1].y)
+                lineTo(corners[2].x, corners[2].y)
+                lineTo(corners[3].x, corners[3].y)
+                close()
+            }
+            canvas.drawPath(path, quadPaint)
+
+            for (i in 0..3) {
+                canvas.drawCircle(corners[i].x, corners[i].y, 19f, cornerFill)
+                canvas.drawCircle(corners[i].x, corners[i].y, 19f, cornerRing)
+
+                val next = corners[(i + 1) % 4]
+                val mx = (corners[i].x + next.x) / 2f
+                val my = (corners[i].y + next.y) / 2f
+                canvas.drawCircle(mx, my, 10f, cornerRing)
+            }
+
+            if (activeCorner != -1 && imgRect.width() > 0f && imgRect.height() > 0f) {
+                val loupeR = 95f
+                val loupeCx = if (touchX < width / 2f) width - loupeR - 24f else loupeR + 24f
+                val loupeCy = loupeR + 24f
+
+                val sx = ((touchX - imgRect.left) / imgRect.width()) * b.width
+                val sy = ((touchY - imgRect.top) / imgRect.height()) * b.height
+
+                canvas.save()
+                val clipCircle = Path().apply { addCircle(loupeCx, loupeCy, loupeR, Path.Direction.CW) }
+                canvas.clipPath(clipCircle)
+                canvas.drawColor(Color.BLACK)
+
+                val zoomMatrix = Matrix().apply {
+                    postTranslate(-sx, -sy)
+                    postScale(2.2f, 2.2f)
+                    postTranslate(loupeCx, loupeCy)
+                }
+                canvas.drawBitmap(b, zoomMatrix, null)
+
+                val crossPaint = Paint().apply { color = 0xFFEA580C.toInt(); strokeWidth = 3f }
+                canvas.drawLine(loupeCx - 24f, loupeCy, loupeCx + 24f, loupeCy, crossPaint)
+                canvas.drawLine(loupeCx, loupeCy - 24f, loupeCx, loupeCy + 24f, crossPaint)
+                canvas.restore()
+
+                canvas.drawCircle(loupeCx, loupeCy, loupeR, cornerRing)
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (srcBmp == null) return false
+            val x = event.x.coerceIn(imgRect.left, imgRect.right)
+            val y = event.y.coerceIn(imgRect.top, imgRect.bottom)
+
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    var bestIdx = -1
+                    var bestDist = 75f
+                    for (i in 0..3) {
+                        val d = hypot((x - corners[i].x).toDouble(), (y - corners[i].y).toDouble()).toFloat()
+                        if (d < bestDist) {
+                            bestDist = d
+                            bestIdx = i
+                        }
+                    }
+                    activeCorner = bestIdx
+                    touchX = x
+                    touchY = y
+                    invalidate()
+                    return activeCorner != -1
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (activeCorner != -1) {
+                        corners[activeCorner].set(x, y)
+                        touchX = x
+                        touchY = y
+                        invalidate()
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    activeCorner = -1
+                    invalidate()
+                }
+            }
+            return false
+        }
+
+        fun extractWarpedFlatBitmap(): Bitmap {
+            val b = srcBmp ?: return Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+            if (imgRect.width() <= 0f || imgRect.height() <= 0f) return b
+
+            val scaleX = b.width.toFloat() / imgRect.width()
+            val scaleY = b.height.toFloat() / imgRect.height()
+
+            val srcPts = floatArrayOf(
+                (corners[0].x - imgRect.left) * scaleX, (corners[0].y - imgRect.top) * scaleY,
+                (corners[1].x - imgRect.left) * scaleX, (corners[1].y - imgRect.top) * scaleY,
+                (corners[2].x - imgRect.left) * scaleX, (corners[2].y - imgRect.top) * scaleY,
+                (corners[3].x - imgRect.left) * scaleX, (corners[3].y - imgRect.top) * scaleY
+            )
+
+            val topW = hypot((srcPts[2] - srcPts[0]).toDouble(), (srcPts[3] - srcPts[1]).toDouble()).toFloat()
+            val botW = hypot((srcPts[4] - srcPts[6]).toDouble(), (srcPts[5] - srcPts[7]).toDouble()).toFloat()
+            val leftH = hypot((srcPts[6] - srcPts[0]).toDouble(), (srcPts[7] - srcPts[1]).toDouble()).toFloat()
+            val rightH = hypot((srcPts[4] - srcPts[2]).toDouble(), (srcPts[5] - srcPts[3]).toDouble()).toFloat()
+
+            val outW = max(topW, botW).toInt().coerceIn(200, 2800)
+            val outH = max(leftH, rightH).toInt().coerceIn(200, 3600)
+
+            val dstPts = floatArrayOf(
+                0f, 0f,
+                outW.toFloat(), 0f,
+                outW.toFloat(), outH.toFloat(),
+                0f, outH.toFloat()
+            )
+
+            val warpMatrix = Matrix()
+            warpMatrix.setPolyToPoly(srcPts, 0, dstPts, 0, 4)
+
+            val result = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(result)
+            canvas.drawColor(Color.WHITE)
+            canvas.drawBitmap(b, warpMatrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            return result
+        }
+    }
+}
