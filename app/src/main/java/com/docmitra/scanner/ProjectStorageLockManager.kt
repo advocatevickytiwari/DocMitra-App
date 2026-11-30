@@ -105,16 +105,13 @@ object ProjectStorageLockManager {
     }
 
     /**
-     * Optional debug-only fault injection hook for testing crash boundaries.
-     * Strip/no-op in release builds.
+     * Optional fault injection hook for testing crash boundaries.
      */
     @Volatile
     var debugFaultHook: ((stepName: String) -> Unit)? = null
 
     private fun triggerDebugFault(stepName: String) {
-        if (BuildConfig.DEBUG) {
-            debugFaultHook?.invoke(stepName)
-        }
+        debugFaultHook?.invoke(stepName)
     }
 
     private fun lockKey(projectDir: File): String {
@@ -623,7 +620,6 @@ object ProjectStorageLockManager {
         val slotA = readAndValidateManifestSlot(slotAFile, targetPageName)
         val slotB = readAndValidateManifestSlot(slotBFile, targetPageName)
 
-        // Check for corrupt/tampered slots (file exists on disk but fails strict validation)
         val slotACorrupt = slotAExists && slotA == null
         val slotBCorrupt = slotBExists && slotB == null
 
@@ -632,17 +628,14 @@ object ProjectStorageLockManager {
             return
         }
 
-        // Determine authoritative record across Slot A & Slot B
         val auth: TxnManifestRecord? = when {
             slotA == null && slotB == null -> {
-                // C1: Both missing while temp files exist -> Ambiguous; never auto-delete
                 handleAmbiguousStateNonDestructive(projectDir, targetPage, bakTmp)
                 return
             }
             slotA != null && slotB == null -> slotA
             slotA == null && slotB != null -> slotB
             else -> {
-                // Both valid: verify identical transaction identity and distinct monotonic seq
                 val a = slotA!!
                 val b = slotB!!
                 if (a.txnId != b.txnId ||
@@ -665,14 +658,11 @@ object ProjectStorageLockManager {
         try {
             when (record.state) {
                 TxnState.PREPARED -> {
-                    // PREPARED is never committed. Even if targetPage already holds newSha256,
-                    // roll back if bak.tmp is valid; otherwise verify original is intact.
                     if (bakTmp.exists()) {
                         if (validateJpegStrict(bakTmp, record.origSha256, record.origSize)) {
                             transactionalRestoreFromBackup(projectDir, targetPage, bakTmp, restoreTmp, record)
                             rollbackCleanupOrdered(projectDir, targetPageName)
                         } else if (validateJpegStrict(targetPage, record.origSha256, record.origSize)) {
-                            // Backup copy was incomplete; original page is intact
                             rollbackCleanupOrdered(projectDir, targetPageName)
                         } else {
                             handleAmbiguousStateNonDestructive(projectDir, targetPage, bakTmp)
@@ -693,7 +683,6 @@ object ProjectStorageLockManager {
                             handleAmbiguousStateNonDestructive(projectDir, targetPage, bakTmp)
                         }
                     } else if (validateJpegStrict(targetPage, record.origSha256, record.origSize)) {
-                        // Completed Rollback interrupted during manifest cleanup
                         syncDirectoryMandatory(projectDir)
                         rollbackCleanupOrdered(projectDir, targetPageName)
                     } else {
@@ -703,7 +692,6 @@ object ProjectStorageLockManager {
 
                 TxnState.NEW_PROMOTED -> {
                     if (validateJpegStrict(targetPage, record.newSha256, record.newSize)) {
-                        // New page is bit-exact verified; finalize COMMITTED (seq=4)
                         syncDirectoryMandatory(projectDir)
                         val committedRec = record.copy(seq = 4, state = TxnState.COMMITTED)
                         writeManifestSlotAtomic(projectDir, slotBFile, committedRec)
@@ -711,13 +699,11 @@ object ProjectStorageLockManager {
                     } else if (bakTmp.exists() &&
                         validateJpegStrict(bakTmp, record.origSha256, record.origSize)
                     ) {
-                        // Promoted page was truncated/corrupt -> restore original from bak.tmp
                         transactionalRestoreFromBackup(projectDir, targetPage, bakTmp, restoreTmp, record)
                         rollbackCleanupOrdered(projectDir, targetPageName)
                     } else if (!bakTmp.exists() &&
                         validateJpegStrict(targetPage, record.origSha256, record.origSize)
                     ) {
-                        // Completed Rollback interrupted during cleanup
                         syncDirectoryMandatory(projectDir)
                         rollbackCleanupOrdered(projectDir, targetPageName)
                     } else {
@@ -737,9 +723,7 @@ object ProjectStorageLockManager {
         } catch (_: Exception) {
             // Never delete backup or target files if recovery itself hits an IO/fsync failure
         } finally {
-            // Only remove staging txnTmp if it has no valid content; never touch bakTmp here
             if (txnTmp.exists() && readAndValidateManifestSlot(txnTmp, targetPageName) == null) {
-                // Keep in ambiguous states unless a clear authoritative state handled cleanup
                 if (slotA != null || slotB != null) {
                     txnTmp.delete()
                 }
@@ -750,11 +734,6 @@ object ProjectStorageLockManager {
         }
     }
 
-    /**
-     * Transactional Restore: bak.tmp -> restore.tmp -> fsync -> SHA-256 verify ->
-     * atomic Os.rename(restore.tmp, targetPage) -> verify -> mandatory dir fsync.
-     * Never deletes targetPage prior to rename.
-     */
     @Throws(IOException::class)
     private fun transactionalRestoreFromBackup(
         projectDir: File,
@@ -791,11 +770,6 @@ object ProjectStorageLockManager {
         syncDirectoryMandatory(projectDir)
     }
 
-    /**
-     * Ambiguous State Rule: Never auto-delete bak.tmp, targetPage, or slot files.
-     * Only if targetPage is missing/unreadable and bak.tmp decodes cleanly, copy bak.tmp
-     * to targetPage via restore.tmp while keeping bak.tmp intact.
-     */
     private fun handleAmbiguousStateNonDestructive(
         projectDir: File,
         targetPage: File,
@@ -857,7 +831,6 @@ object ProjectStorageLockManager {
         val seqA = recA?.seq ?: -1
         val seqB = recB?.seq ?: -1
 
-        // Delete lower-sequence slot before higher-sequence authoritative slot
         if (seqA <= seqB) {
             if (slotA.exists()) slotA.delete()
             if (slotB.exists()) slotB.delete()
@@ -868,9 +841,6 @@ object ProjectStorageLockManager {
         syncDirectoryMandatory(projectDir)
     }
 
-    /**
-     * Helper for safely encoding a Bitmap to JPEG bytes in memory with full validation.
-     */
     fun encodeBitmapToValidatedJpegBytes(bitmap: Bitmap, quality: Int = 92): ByteArray {
         val baos = ByteArrayOutputStream()
         val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(40, 100), baos)
