@@ -24,11 +24,14 @@ import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.IntentSenderRequest
@@ -528,7 +531,7 @@ class MainActivity : AppCompatActivity() {
 
         val tools = listOf(
             Triple("📷", "Scan Document (HD)", "Multi-page scan with filters & perspective crop") to { startDocumentScanner() },
-            Triple("🖼", "Passport Size Photo Maker", "3.5 × 4.5 cm A4 print sheet (6, 8, or 12 copies)") to { passportPhotoPicker.launch("image/*") },
+            Triple("🖼", "Passport Size Photo Maker", "3.5 × 4.5 cm A4 sheet (6, 8, or 12 copies + BG/Border/Name)") to { passportPhotoPicker.launch("image/*") },
             Triple("📑", "Merge PDF", "Combine pages into a single shareable PDF") to { openProjectPickerForPdfAction("merge") },
             Triple("🗜", "Compress PDF", "Reduce PDF size while keeping text readable") to { openProjectPickerForPdfAction("compress") },
             Triple("✂️", "Split / Extract Pages", "Open any project to reorder, rotate, crop, or export") to {
@@ -984,27 +987,125 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openPassportSheetConfigurator(photoUri: Uri) {
+        val density = resources.displayMetrics.density
+        val dp = { v: Int -> (v * density).toInt() }
+
         val copiesOptions = arrayOf("6 Copies (3×2)", "8 Copies (4×2)", "12 Copies (4×3)")
+        val bgOptions = arrayOf("White", "Sky Blue", "Royal Blue")
+        val borderOptions = arrayOf("Border: On", "Border: Off")
+
         var selectedCopiesCount = 6
+        var selectedBgMode = 0
+        var showBorder = true
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(8))
+        }
+
+        val spCopies = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, copiesOptions)
+            setSelection(0)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    selectedCopiesCount = when (position) {
+                        1 -> 8
+                        2 -> 12
+                        else -> 6
+                    }
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+
+        val spBg = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, bgOptions)
+            setSelection(0)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    selectedBgMode = position
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+
+        val spBorder = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, borderOptions)
+            setSelection(0)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    showBorder = (position == 0)
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+
+        val etLabel = EditText(this).apply {
+            hint = "Optional Name / Date (e.g. VICKY TIWARI)"
+            isSingleLine = true
+            textSize = 14f
+        }
+
+        container.addView(TextView(this).apply {
+            text = "Copies per A4 Sheet"
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(0xFF14532D.toInt())
+        })
+        container.addView(spCopies)
+
+        container.addView(TextView(this).apply {
+            text = "Background Tone"
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(0xFF14532D.toInt())
+            setPadding(0, dp(10), 0, 0)
+        })
+        container.addView(spBg)
+
+        container.addView(TextView(this).apply {
+            text = "Print Border"
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(0xFF14532D.toInt())
+            setPadding(0, dp(10), 0, 0)
+        })
+        container.addView(spBorder)
+
+        container.addView(TextView(this).apply {
+            text = "Name / Date Print Label"
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(0xFF14532D.toInt())
+            setPadding(0, dp(10), 0, 0)
+        })
+        container.addView(etLabel)
 
         AlertDialog.Builder(this)
-            .setTitle("Passport Size Photo (3.5 × 4.5 cm A4 Sheet)")
-            .setSingleChoiceItems(copiesOptions, 0) { _, which ->
-                selectedCopiesCount = when (which) {
-                    1 -> 8
-                    2 -> 12
-                    else -> 6
-                }
-            }
+            .setTitle("Passport Photo (3.5 × 4.5 cm)")
+            .setView(container)
             .setPositiveButton("Generate A4 Sheet") { _, _ ->
-                generatePassportA4Sheet(photoUri, selectedCopiesCount)
+                generatePassportA4Sheet(
+                    photoUri = photoUri,
+                    copyCount = selectedCopiesCount,
+                    bgMode = selectedBgMode,
+                    showBorder = showBorder,
+                    printLabel = etLabel.text.toString().trim()
+                )
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun generatePassportA4Sheet(photoUri: Uri, copyCount: Int) {
-        Toast.makeText(this, "Creating $copyCount Passport Photos (3.5×4.5 cm)...", Toast.LENGTH_SHORT).show()
+    private fun generatePassportA4Sheet(
+        photoUri: Uri,
+        copyCount: Int,
+        bgMode: Int = 0,
+        showBorder: Boolean = true,
+        printLabel: String = ""
+    ) {
+        Toast.makeText(
+            this,
+            "Creating $copyCount Passport Photos (3.5×4.5 cm)...",
+            Toast.LENGTH_SHORT
+        ).show()
+
         workerExecutor.execute {
             try {
                 val srcBmp = contentResolver.openInputStream(photoUri)?.use { BitmapFactory.decodeStream(it) }
@@ -1033,6 +1134,12 @@ class MainActivity : AppCompatActivity() {
                     photoW = photoH * aspectRatio
                 }
 
+                val bgColor = when (bgMode) {
+                    1 -> 0xFFBAE6FD.toInt() // Sky Blue
+                    2 -> 0xFF1D4ED8.toInt() // Royal Blue
+                    else -> Color.WHITE
+                }
+
                 val srcAspect = srcBmp.width.toFloat() / srcBmp.height.toFloat().coerceAtLeast(1f)
                 val cropRect = if (srcAspect > aspectRatio) {
                     val targetW = (srcBmp.height * aspectRatio).toInt()
@@ -1045,10 +1152,24 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = bgColor
+                    style = Paint.Style.FILL
+                }
                 val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = 0xFFCBD5E1.toInt()
+                    color = 0xFF94A3B8.toInt()
                     style = Paint.Style.STROKE
                     strokeWidth = 3f
+                }
+                val stripBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    style = Paint.Style.FILL
+                }
+                val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.BLACK
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    textSize = (photoW * 0.072f).coerceIn(18f, 34f)
                 }
 
                 var placed = 0
@@ -1058,8 +1179,21 @@ class MainActivity : AppCompatActivity() {
                         val left = marginX + c * (photoW + gap)
                         val top = marginY + r * (photoH + gap)
                         val dstRect = RectF(left, top, left + photoW, top + photoH)
+
+                        canvas.drawRect(dstRect, bgPaint)
                         canvas.drawBitmap(srcBmp, cropRect, dstRect, drawPaint)
-                        canvas.drawRect(dstRect, borderPaint)
+
+                        if (printLabel.isNotEmpty()) {
+                            val stripH = (photoH * 0.13f).coerceIn(32f, 68f)
+                            val stripRect = RectF(left, dstRect.bottom - stripH, dstRect.right, dstRect.bottom)
+                            canvas.drawRect(stripRect, stripBgPaint)
+                            val textY = stripRect.centerY() - ((labelPaint.descent() + labelPaint.ascent()) / 2f)
+                            canvas.drawText(printLabel, stripRect.centerX(), textY, labelPaint)
+                        }
+
+                        if (showBorder) {
+                            canvas.drawRect(dstRect, borderPaint)
+                        }
                         placed++
                     }
                 }
@@ -1082,14 +1216,21 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 } else {
-                    val outDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "DocMitra")
+                    val outDir = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                        "DocMitra"
+                    )
                     if (!outDir.exists()) outDir.mkdirs()
                     val outFile = File(outDir, fileName)
                     FileOutputStream(outFile).use { out ->
                         sheetBmp.compress(Bitmap.CompressFormat.JPEG, 98, out)
                         out.flush()
                     }
-                    savedUri = FileProvider.getUriForFile(this@MainActivity, "${packageName}.fileprovider", outFile)
+                    savedUri = FileProvider.getUriForFile(
+                        this@MainActivity,
+                        "${packageName}.fileprovider",
+                        outFile
+                    )
                 }
                 sheetBmp.recycle()
 
@@ -1110,7 +1251,11 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    Toast.makeText(this@MainActivity, "Passport sheet error: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Passport sheet error: ${e.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         }
