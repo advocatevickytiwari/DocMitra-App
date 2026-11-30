@@ -79,7 +79,6 @@ class ScanPreviewActivity : AppCompatActivity() {
     private var isRetakeMode = false
     private var validatedTargetFolder: File? = null
 
-    // Non-Destructive WAL Replace metadata (when editing an existing page)
     private var replacePageName: String? = null
     private var expectedOrigSha256: String? = null
     private var expectedOrigSize: Long = -1L
@@ -121,7 +120,6 @@ class ScanPreviewActivity : AppCompatActivity() {
                             pageBrightness[currentIndex] = 0f
                             pageContrast[currentIndex] = 1f
                         } else {
-                            // If user adds extra pages, switch from single-page replace to append mode
                             if (replacePageName != null) {
                                 replacePageName = null
                                 expectedOrigSha256 = null
@@ -167,7 +165,6 @@ class ScanPreviewActivity : AppCompatActivity() {
             }
         }
 
-        // Read optional WAL page-replace extras
         val rawReplaceName = intent.getStringExtra("REPLACE_PAGE_NAME")
         val rawOrigHash = intent.getStringExtra("EXPECTED_ORIG_SHA256")
         val rawOrigSize = intent.getLongExtra("EXPECTED_ORIG_SIZE", -1L)
@@ -512,7 +509,7 @@ class ScanPreviewActivity : AppCompatActivity() {
             return
         }
 
-        val initialFilterMode = if (replacePageName != null) 2 else 0 // Keep Original look by default when editing existing page
+        val initialFilterMode = if (replacePageName != null) 2 else 0
 
         Thread {
             val loadedOrig = ArrayList<Bitmap>()
@@ -546,125 +543,3 @@ class ScanPreviewActivity : AppCompatActivity() {
             }
         }.start()
     }
-
-    private fun makeZeroClipButton(
-        label: String,
-        bgColor: Int,
-        txtColor: Int,
-        txtSize: Float,
-        dp: (Int) -> Int
-    ): MaterialButton {
-        return MaterialButton(this).apply {
-            text = label
-            textSize = txtSize
-            isAllCaps = false
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            minWidth = 0
-            minimumWidth = 0
-            insetTop = 0
-            insetBottom = 0
-            setPadding(dp(4), 0, dp(4), 0)
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(txtColor)
-            setBackgroundColor(bgColor)
-        }
-    }
-
-    private fun decodeUltraHdUri(uri: Uri, maxDim: Int): Bitmap? {
-        if (uri.scheme != "content") return null
-        return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            var sample = 1
-            while (bounds.outWidth / (sample * 2) >= maxDim || bounds.outHeight / (sample * 2) >= maxDim) {
-                sample *= 2
-            }
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-                inDither = false
-                inPreferQualityOverSpeed = true
-            }
-            val decoded = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
-            val big = max(decoded.width, decoded.height)
-            if (big > maxDim) {
-                val ratio = maxDim.toFloat() / big.toFloat()
-                val scaled = Bitmap.createScaledBitmap(
-                    decoded,
-                    (decoded.width * ratio).toInt().coerceAtLeast(1),
-                    (decoded.height * ratio).toInt().coerceAtLeast(1),
-                    true
-                )
-                if (scaled !== decoded) decoded.recycle()
-                scaled
-            } else {
-                decoded
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun sharpenDocumentText(src: Bitmap): Bitmap {
-        val w = src.width
-        val h = src.height
-        if (w < 10 || h < 10) return src
-
-        val pixels = IntArray(w * h)
-        src.getPixels(pixels, 0, w, 0, 0, w, h)
-        val outPixels = pixels.copyOf()
-
-        for (y in 1 until h - 1) {
-            val rowOffset = y * w
-            val prevOffset = (y - 1) * w
-            val nextOffset = (y + 1) * w
-            for (x in 1 until w - 1) {
-                val idx = rowOffset + x
-                val c = pixels[idx]
-                val top = pixels[prevOffset + x]
-                val bot = pixels[nextOffset + x]
-                val left = pixels[idx - 1]
-                val right = pixels[idx + 1]
-
-                val cR = (c shr 16) and 0xFF
-                val cG = (c shr 8) and 0xFF
-                val cB = c and 0xFF
-
-                val avgR = (((top shr 16) and 0xFF) + ((bot shr 16) and 0xFF) + ((left shr 16) and 0xFF) + ((right shr 16) and 0xFF)) shr 2
-                val avgG = (((top shr 8) and 0xFF) + ((bot shr 8) and 0xFF) + ((left shr 8) and 0xFF) + ((right shr 8) and 0xFF)) shr 2
-                val avgB = ((top and 0xFF) + (bot and 0xFF) + (left and 0xFF) + (right and 0xFF)) shr 2
-
-                val sharpR = (cR + ((cR - avgR) * 3) / 2).coerceIn(0, 255)
-                val sharpG = (cG + ((cG - avgG) * 3) / 2).coerceIn(0, 255)
-                val sharpB = (cB + ((cB - avgB) * 3) / 2).coerceIn(0, 255)
-
-                outPixels[idx] = (0xFF shl 24) or (sharpR shl 16) or (sharpG shl 8) or sharpB
-            }
-        }
-
-        return Bitmap.createBitmap(outPixels, w, h, Bitmap.Config.ARGB_8888)
-    }
-
-    private fun syncSlidersToCurrentPage() {
-        if (pageBrightness.isEmpty()) return
-        val b = pageBrightness[currentIndex]
-        val c = pageContrast[currentIndex]
-        sbBrightness.progress = (((b + 60f) / 120f) * 100f).toInt().coerceIn(0, 100)
-        sbContrast.progress = (((c - 0.6f) / 0.9f) * 100f).toInt().coerceIn(0, 100)
-    }
-
-    private fun applyCurrentToneAdjustments() {
-        val extraBright = ((sbBrightness.progress - 50) / 50f) * 60f
-        val extraContrast = 1f + ((sbContrast.progress - 50) / 50f) * 0.45f
-
-        if (cbApplyToAll.isChecked) {
-            for (i in originalBitmaps.indices) {
-                pageBrightness[i] = extraBright
-                pageContrast[i] = extraContrast
-                editedBitmaps[i] = renderFilteredPage(originalBitmaps[i], pageFilterModes[i], extraBright, extraContrast)
-            }
-        } else {
-            pageBrightness[currentIndex] = extraBright
-            pageContrast[currentIndex] = extraContrast
-            editedBitmaps[currentIndex] = renderFilteredPage
