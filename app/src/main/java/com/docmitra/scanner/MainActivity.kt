@@ -124,7 +124,6 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(0xFFFFFFFF.toInt())
         }
 
-        // Top Bar (Logo + DocMitra + Settings Gear)
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -185,7 +184,6 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(btnSettingsGear)
         root.addView(topBar)
 
-        // Scrollable Content Area
         contentScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -202,14 +200,12 @@ class MainActivity : AppCompatActivity() {
         contentScroll.addView(contentContainer)
         root.addView(contentScroll)
 
-        // Top Divider above Bottom Navigation
         val navDivider = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
             setBackgroundColor(0xFFE2E8F0.toInt())
         }
         root.addView(navDivider)
 
-        // Bottom Navigation Bar (Home, Files, Tools, Settings)
         val bottomNav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFFFFFFFF.toInt())
@@ -662,7 +658,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     runOnUiThread {
                         Toast.makeText(
-                            this,
+                            this@MainActivity,
                             "Checked ${projects.size} project(s) — WAL storage healthy!",
                             Toast.LENGTH_SHORT
                         ).show()
@@ -970,18 +966,18 @@ class MainActivity : AppCompatActivity() {
 
                 val kb = (outPdf.length() / 1024L).coerceAtLeast(1L)
                 runOnUiThread {
-                    Toast.makeText(this, "PDF Ready (${kb} KB)", Toast.LENGTH_SHORT).show()
-                    val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", outPdf)
+                    Toast.makeText(this@MainActivity, "PDF Ready ($kb KB)", Toast.LENGTH_SHORT).show()
+                    val uri = FileProvider.getUriForFile(this@MainActivity, "${packageName}.fileprovider", outPdf)
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "application/pdf"
                         putExtra(Intent.EXTRA_STREAM, uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    startActivity(Intent.createChooser(intent, "Share PDF (${kb} KB)"))
+                    startActivity(Intent.createChooser(intent, "Share PDF ($kb KB)"))
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    Toast.makeText(this, "PDF error: ${e.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "PDF error: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1093,13 +1089,13 @@ class MainActivity : AppCompatActivity() {
                         sheetBmp.compress(Bitmap.CompressFormat.JPEG, 98, out)
                         out.flush()
                     }
-                    savedUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", outFile)
+                    savedUri = FileProvider.getUriForFile(this@MainActivity, "${packageName}.fileprovider", outFile)
                 }
                 sheetBmp.recycle()
 
                 runOnUiThread {
                     Toast.makeText(
-                        this,
+                        this@MainActivity,
                         "Saved $copyCount Passport Photos (A4) to Gallery!",
                         Toast.LENGTH_LONG
                     ).show()
@@ -1114,7 +1110,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    Toast.makeText(this, "Passport sheet error: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "Passport sheet error: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
