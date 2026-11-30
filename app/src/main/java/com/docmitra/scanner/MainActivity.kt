@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -261,7 +262,6 @@ class MainActivity : AppCompatActivity() {
     private fun buildStyledBrandTitle(): SpannableString {
         val full = "DocMitra"
         val span = SpannableString(full)
-        // "Doc" -> Vibrant Orange (#EA580C), "Mitra" -> Forest Green (#14532D)
         span.setSpan(
             ForegroundColorSpan(0xFFEA580C.toInt()),
             0,
@@ -332,7 +332,6 @@ class MainActivity : AppCompatActivity() {
     private fun buildHomeDashboard(dp: (Int) -> Int) {
         val density = resources.displayMetrics.density
 
-        // Hero Headline & Subtitle
         val tvHeroTitle = TextView(this).apply {
             text = "Your documents, simplified"
             textSize = 23f
@@ -348,7 +347,6 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(tvHeroTitle)
         contentContainer.addView(tvHeroSub)
 
-        // Primary Scan Document Card (Forest Green #14532D + Orange Accent #EA580C)
         val scanHeroCard = MaterialCardView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -439,14 +437,12 @@ class MainActivity : AppCompatActivity() {
         scanHeroCard.addView(heroRow)
         contentContainer.addView(scanHeroCard)
 
-        // Quick tools Header + "See all ->"
         contentContainer.addView(makeSectionHeader("Quick tools", dp) {
             activeTab = 2
             updateBottomNavVisuals(dp)
             renderActiveTab(dp)
         })
 
-        // 2x2 Quick Tools Grid (Merge PDF, Compress PDF, Passport Photo, ID Card Maker)
         val row1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -485,7 +481,6 @@ class MainActivity : AppCompatActivity() {
         })
         contentContainer.addView(row2)
 
-        // Recent documents Header + "See all ->"
         contentContainer.addView(makeSectionHeader("Recent documents", dp) {
             activeTab = 1
             updateBottomNavVisuals(dp)
@@ -494,7 +489,9 @@ class MainActivity : AppCompatActivity() {
 
         val projects = loadAllProjects()
         if (projects.isEmpty()) {
-            contentContainer.addView(makeEmptyStateCard("No scanned documents yet. Tap 'Scan Document' above to start.", dp))
+            contentContainer.addView(
+                makeEmptyStateCard("No scanned documents yet. Tap 'Scan Document' above to start.", dp)
+            )
         } else {
             projects.take(4).forEach { proj ->
                 contentContainer.addView(makeProjectRowCard(proj, dp))
@@ -943,7 +940,6 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Preparing PDF...", Toast.LENGTH_SHORT).show()
         workerExecutor.execute {
             try {
-                val quality = if (compressMode) 68 else 94
                 val maxDimLimit = if (compressMode) 1350 else 2400
                 val outPdf = File(cacheDir, "${proj.dir.name}.pdf")
                 val pdfDoc = PdfDocument()
@@ -991,7 +987,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Passport Size Photo Maker (3.5 x 4.5 cm on A4 Sheet — 6, 8, or 12 copies)
     private fun openPassportSheetConfigurator(photoUri: Uri) {
         val copiesOptions = arrayOf("6 Copies (3×2)", "8 Copies (4×2)", "12 Copies (4×3)")
         var selectedCopiesCount = 6
@@ -1019,14 +1014,12 @@ class MainActivity : AppCompatActivity() {
                 val srcBmp = contentResolver.openInputStream(photoUri)?.use { BitmapFactory.decodeStream(it) }
                     ?: throw IllegalStateException("Could not open selected image")
 
-                // High-res A4 canvas (300 DPI equivalent: 2480 x 3508 px)
                 val a4W = 2480
                 val a4H = 3508
                 val sheetBmp = Bitmap.createBitmap(a4W, a4H, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(sheetBmp)
                 canvas.drawColor(Color.WHITE)
 
-                // Exact 3.5 cm : 4.5 cm aspect ratio
                 val cols = if (copyCount == 6) 3 else 4
                 val rows = (copyCount + cols - 1) / cols
                 val marginX = 140f
@@ -1044,16 +1037,15 @@ class MainActivity : AppCompatActivity() {
                     photoW = photoH * aspectRatio
                 }
 
-                // Center-crop source photo to 3.5:4.5 passport ratio
                 val srcAspect = srcBmp.width.toFloat() / srcBmp.height.toFloat().coerceAtLeast(1f)
                 val cropRect = if (srcAspect > aspectRatio) {
                     val targetW = (srcBmp.height * aspectRatio).toInt()
                     val left = ((srcBmp.width - targetW) / 2).coerceAtLeast(0)
-                    android.graphics.Rect(left, 0, left + targetW, srcBmp.height)
+                    Rect(left, 0, left + targetW, srcBmp.height)
                 } else {
                     val targetH = (srcBmp.width / aspectRatio).toInt()
                     val top = ((srcBmp.height - targetH) / 4).coerceAtLeast(0)
-                    android.graphics.Rect(0, top, srcBmp.width, top + targetH)
+                    Rect(0, top, srcBmp.width, top + targetH)
                 }
 
                 val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
