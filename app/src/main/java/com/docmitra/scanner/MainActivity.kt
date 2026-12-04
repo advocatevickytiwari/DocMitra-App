@@ -9,7 +9,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
-import android.media.MediaActionSound
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -50,7 +49,6 @@ class MainActivity : AppCompatActivity() {
     private var searchQuery = ""
     private var targetFolder: String? = null
     private var tempCamFile: File? = null
-    private var shutter: MediaActionSound? = null
     @Volatile private var isBusy = false
     private val bgExec = Executors.newSingleThreadExecutor()
 
@@ -98,7 +96,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        try { shutter = MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) } } catch (_: Exception) {}
         setContentView(R.layout.activity_main)
 
         recentDocsContainer = findViewById(R.id.recentDocsContainer)
@@ -121,7 +118,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btnQuickGallery).setOnClickListener { targetFolder = null; galMulti.launch("image/*") }
         btnSortDocs.setOnClickListener { sortByName = !sortByName; btnSortDocs.text = if (sortByName) "⇅ Sort: Name" else "⇅ Sort: Recent"; loadDocs() }
         findViewById<MaterialCardView>(R.id.cardCamScan).setOnClickListener {
-            if (!isBusy) { targetFolder = null; playClick(); startMlScanner() }
+            if (!isBusy) { targetFolder = null; startMlScanner() }
         }
         findViewById<LinearLayout>(R.id.navTabDocs).setOnClickListener { switchTab(true) }
         findViewById<LinearLayout>(R.id.navTabTools).setOnClickListener { switchTab(false) }
@@ -137,9 +134,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); switchTab(true); loadDocs() }
     override fun onResume() { super.onResume(); loadDocs() }
-    override fun onDestroy() { super.onDestroy(); try { shutter?.release() } catch (_: Exception) {}; bgExec.shutdownNow() }
-
-    private fun playClick() { try { shutter?.play(MediaActionSound.SHUTTER_CLICK) } catch (_: Exception) {} }
+    override fun onDestroy() { super.onDestroy(); bgExec.shutdownNow() }
 
     private fun openDirectCam() {
         try {
@@ -169,7 +164,6 @@ class MainActivity : AppCompatActivity() {
     } catch (_: Exception) { null }
 
     private fun openStudio(uris: ArrayList<String>) {
-        playClick()
         startActivity(Intent(this, ScanPreviewActivity::class.java).apply {
             putStringArrayListExtra("SCAN_URIS", uris)
             putExtra("TARGET_PROJECT_DIR", targetFolder)
@@ -271,7 +265,7 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this).setTitle(dir.name).setItems(arrayOf("Open & Edit", "+ Add Pages", "Rename", "Share PDF", "Delete")) { _, w ->
             when (w) {
                 0 -> startActivity(Intent(this, DocumentViewerActivity::class.java).apply { putExtra("PROJECT_DIR_PATH", dir.absolutePath) })
-                1 -> { targetFolder = dir.absolutePath; playClick(); startMlScanner() }
+                1 -> { targetFolder = dir.absolutePath; startMlScanner() }
                 2 -> {
                     val et = EditText(this).apply { setText(dir.name) }
                     AlertDialog.Builder(this).setTitle("Rename").setView(et).setPositiveButton("Save") { _, _ ->
