@@ -206,7 +206,7 @@ class DocumentViewerActivity : AppCompatActivity() {
             }
         }
 
-        val btnWatermark = makeCleanButton("© Watermark", 0xFFF1F5F9.toInt(), 0xFF14532D.toInt(), 11f, dp).apply {
+        val btnWatermark = makeCleanButton("© Watermark", 0xFFF1F5F9.toInt(), 0xFF1E3A8A.toInt(), 11f, dp).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(34), 1.15f).apply { marginEnd = dp(4) }
             setOnClickListener { promptWatermarkSetup() }
         }
@@ -303,7 +303,7 @@ class DocumentViewerActivity : AppCompatActivity() {
     private fun promptWatermarkSetup() {
         val input = EditText(this).apply {
             setText(activeWatermarkText)
-            hint = "e.g. CONFIDENTIAL / DOCMITRA VERIFIED"
+            hint = "e.g. CONFIDENTIAL / ADV. VICKY TIWARI"
             isSingleLine = true
         }
         AlertDialog.Builder(this)
@@ -324,9 +324,8 @@ class DocumentViewerActivity : AppCompatActivity() {
     }
 
     private fun getSortedPageFiles(): List<File> {
-        ProjectStorageLockManager.recoverProjectIfIdle(projectDir)
         return projectDir.listFiles { f ->
-            f.isFile && ProjectStorageLockManager.isValidPageFileName(f.name)
+            f.isFile && f.extension.equals("jpg", ignoreCase = true)
         }?.sortedBy { it.name } ?: emptyList()
     }
 
@@ -466,13 +465,15 @@ class DocumentViewerActivity : AppCompatActivity() {
                 rotatePageFileAsync(pageFile)
             })
 
-            ctrlRow.addView(miniBtn("✂️ Edit", 0xFFFFEDD5.toInt(), 0xFFEA580C.toInt()) {
-                openPageInEditor(pageFile)
+            ctrlRow.addView(miniBtn("🔏 Mohar", 0xFFDCFCE7.toInt(), 0xFF14532D.toInt()) {
+                openPageInStampStudio(pageFile)
             })
 
             if (pages.size > 1) {
                 ctrlRow.addView(miniBtn("🗑", 0xFFFEE2E2.toInt(), 0xFFDC2626.toInt()) {
-                    deletePageSafely(pageFile)
+                    pageFile.delete()
+                    normalizePageFileNames()
+                    renderProjectPages()
                 })
             }
 
@@ -486,6 +487,7 @@ class DocumentViewerActivity : AppCompatActivity() {
                 setOnClickListener { openFullScreenPinchZoom(pageFile, index + 1) }
             }
 
+            // Full-Resolution Decode (No downsampling blur in viewer)
             val fullOpts = BitmapFactory.Options().apply {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
                 inPreferQualityOverSpeed = true
@@ -527,36 +529,16 @@ class DocumentViewerActivity : AppCompatActivity() {
             .show()
     }
 
-    /**
-     * Non-Destructive Page Editor Launch:
-     * Never deletes original pageFile before save; passes page name + SHA-256 snapshot
-     * so ScanPreviewActivity replaces it atomically via Two-Slot WAL.
-     */
-    private fun openPageInEditor(pageFile: File) {
+    private fun openPageInStampStudio(pageFile: File) {
         try {
-            val snapshot = ProjectStorageLockManager.tryWithProjectLock(projectDir) {
-                if (!pageFile.exists() || !ProjectStorageLockManager.isValidPageFileName(pageFile.name)) {
-                    return@tryWithProjectLock null
-                }
-                val (origHash, origSize) = ProjectStorageLockManager.computeSha256AndSize(pageFile)
-                val tempCopy = File(cacheDir, "page_edit_${System.currentTimeMillis()}.jpg")
-                ProjectStorageLockManager.copyFileWithSync(pageFile, tempCopy)
-                Triple(tempCopy, origHash, origSize)
-            }
-
-            if (snapshot == null) {
-                Toast.makeText(this, "Project is busy or page unavailable", Toast.LENGTH_SHORT).show()
-                return
-            }
-
-            val (tempCopy, origHash, origSize) = snapshot
+            val tempCopy = File(cacheDir, "stamp_edit_${System.currentTimeMillis()}.jpg")
+            pageFile.copyTo(tempCopy, overwrite = true)
             val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", tempCopy)
+            pageFile.delete()
+            normalizePageFileNames()
             val intent = Intent(this, ScanPreviewActivity::class.java).apply {
                 putStringArrayListExtra("SCAN_URIS", arrayListOf(uri.toString()))
                 putExtra("TARGET_PROJECT_DIR", projectDir.absolutePath)
-                putExtra("REPLACE_PAGE_NAME", pageFile.name)
-                putExtra("EXPECTED_ORIG_SHA256", origHash)
-                putExtra("EXPECTED_ORIG_SIZE", origSize)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             startActivity(intent)
@@ -565,51 +547,21 @@ class DocumentViewerActivity : AppCompatActivity() {
         }
     }
 
-    private fun deletePageSafely(pageFile: File) {
-        val done = ProjectStorageLockManager.tryWithProjectLock(projectDir) {
-            if (pageFile.exists()) {
-                pageFile.delete()
-                normalizePageFileNamesLocked()
-                ProjectStorageLockManager.syncDirectoryMandatory(projectDir)
-                true
-            } else {
-                false
-            }
-        }
-        if (done == true) {
-            renderProjectPages()
-        } else {
-            Toast.makeText(this, "Operation busy, try again", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     private fun swapPages(fileA: File, fileB: File) {
-        val swapped = ProjectStorageLockManager.tryWithProjectLock(projectDir) {
-            if (!fileA.exists() || !fileB.exists()) return@tryWithProjectLock false
-            val temp = File(projectDir, "swap_stage.tmp")
-            if (temp.exists()) temp.delete()
-            ProjectStorageLockManager.atomicRename(fileA, temp)
-            ProjectStorageLockManager.atomicRename(fileB, fileA)
-            ProjectStorageLockManager.atomicRename(temp, fileB)
-            ProjectStorageLockManager.syncDirectoryMandatory(projectDir)
-            true
-        }
-        if (swapped == true) {
+        val temp = File(projectDir, "temp_swap.jpg")
+        if (fileA.renameTo(temp)) {
+            fileB.renameTo(fileA)
+            temp.renameTo(fileB)
             renderProjectPages()
-        } else {
-            Toast.makeText(this, "Project busy, try again", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun normalizePageFileNamesLocked() {
-        val current = projectDir.listFiles { f ->
-            f.isFile && ProjectStorageLockManager.isValidPageFileName(f.name)
-        }?.sortedBy { it.name } ?: emptyList()
-
+    private fun normalizePageFileNames() {
+        val current = getSortedPageFiles()
         current.forEachIndexed { idx, file ->
             val target = File(projectDir, String.format(Locale.US, "page_%04d.jpg", idx + 1))
             if (file.name != target.name) {
-                ProjectStorageLockManager.atomicRename(file, target)
+                file.renameTo(target)
             }
         }
     }
@@ -619,32 +571,20 @@ class DocumentViewerActivity : AppCompatActivity() {
         isOperationRunning = true
         workerExecutor.execute {
             try {
-                val success = ProjectStorageLockManager.withProjectLock(projectDir) {
-                    if (!file.exists()) return@withProjectLock false
-                    val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return@withProjectLock false
+                val bmp = BitmapFactory.decodeFile(file.absolutePath)
+                if (bmp != null) {
                     val matrix = Matrix().apply { postRotate(90f) }
                     val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
-                    val jpegBytes = ProjectStorageLockManager.encodeBitmapToValidatedJpegBytes(rotated, 96)
+                    FileOutputStream(file).use { out ->
+                        rotated.compress(Bitmap.CompressFormat.JPEG, 98, out)
+                    }
                     bmp.recycle()
                     rotated.recycle()
-
-                    val stageTmp = File(projectDir, "${file.name}.rot.tmp")
-                    if (stageTmp.exists()) stageTmp.delete()
-                    ProjectStorageLockManager.writeBytesWithSync(stageTmp, jpegBytes)
-                    if (!ProjectStorageLockManager.validateJpegStrict(stageTmp)) {
-                        stageTmp.delete()
-                        return@withProjectLock false
-                    }
-                    ProjectStorageLockManager.atomicRename(stageTmp, file)
-                    ProjectStorageLockManager.syncDirectoryMandatory(projectDir)
                     projectDir.setLastModified(System.currentTimeMillis())
-                    true
                 }
                 runOnUiThread {
                     isOperationRunning = false
-                    if (success && !isFinishing && !isDestroyed) {
-                        renderProjectPages()
-                    }
+                    if (!isFinishing && !isDestroyed) renderProjectPages()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -708,8 +648,8 @@ class DocumentViewerActivity : AppCompatActivity() {
                     val pageW: Int
                     val pageH: Int
                     when (pageSizeMode) {
-                        1 -> { pageW = 1654; pageH = 2339 }
-                        2 -> { pageW = 1654; pageH = 2720 }
+                        1 -> { pageW = 1654; pageH = 2339 } // High-DPI A4
+                        2 -> { pageW = 1654; pageH = 2720 } // High-DPI Legal
                         else -> { pageW = compressedBmp.width; pageH = compressedBmp.height }
                     }
 
