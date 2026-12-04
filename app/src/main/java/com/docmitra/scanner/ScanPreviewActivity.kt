@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -59,16 +58,16 @@ import kotlin.math.min
 class ScanPreviewActivity : AppCompatActivity() {
 
     private lateinit var ivPreview: ImageView
+    private lateinit var overlayView: StampOverlayView
     private lateinit var tvPageIndicator: TextView
     private lateinit var etDocTitle: EditText
+    private lateinit var stampControlsBar: LinearLayout
     private lateinit var adjustBar: LinearLayout
     private lateinit var tvLoadingBanner: TextView
     private lateinit var filterThumbRow: LinearLayout
     private lateinit var cbApplyToAll: CheckBox
     private lateinit var sbBrightness: SeekBar
     private lateinit var sbContrast: SeekBar
-    private lateinit var btnShareQuick: MaterialButton
-    private lateinit var btnDone: MaterialButton
 
     private val originalBitmaps = ArrayList<Bitmap>()
     private val editedBitmaps = ArrayList<Bitmap>()
@@ -79,13 +78,6 @@ class ScanPreviewActivity : AppCompatActivity() {
     private var currentIndex = 0
     private var isRetakeMode = false
     private var validatedTargetFolder: File? = null
-
-    private var replacePageName: String? = null
-    private var expectedOrigSha256: String? = null
-    private var expectedOrigSize: Long = -1L
-
-    @Volatile
-    private var isSavingInProgress = false
 
     private val filterNames = listOf(
         "Doc Sharp HD",
@@ -113,30 +105,26 @@ class ScanPreviewActivity : AppCompatActivity() {
                         }
                     }
                     runOnUiThread {
-                        if (!isFinishing && !isDestroyed && newOrig.isNotEmpty()) {
-                            if (isRetakeMode && originalBitmaps.isNotEmpty()) {
-                                originalBitmaps[currentIndex] = newOrig[0]
-                                editedBitmaps[currentIndex] = newEdit[0]
-                                pageFilterModes[currentIndex] = 0
-                                pageBrightness[currentIndex] = 0f
-                                pageContrast[currentIndex] = 1f
-                            } else {
-                                replacePageName = null
-                                expectedOrigSha256 = null
-                                expectedOrigSize = -1L
-                                for (i in newOrig.indices) {
-                                    originalBitmaps.add(newOrig[i])
-                                    editedBitmaps.add(newEdit[i])
-                                    pageFilterModes.add(0)
-                                    pageBrightness.add(0f)
-                                    pageContrast.add(1f)
-                                }
-                                currentIndex = originalBitmaps.size - 1
+                        if (isFinishing || isDestroyed || newOrig.isEmpty()) return@runOnUiThread
+                        if (isRetakeMode && originalBitmaps.isNotEmpty()) {
+                            originalBitmaps[currentIndex] = newOrig[0]
+                            editedBitmaps[currentIndex] = newEdit[0]
+                            pageFilterModes[currentIndex] = 0
+                            pageBrightness[currentIndex] = 0f
+                            pageContrast[currentIndex] = 1f
+                        } else {
+                            for (i in newOrig.indices) {
+                                originalBitmaps.add(newOrig[i])
+                                editedBitmaps.add(newEdit[i])
+                                pageFilterModes.add(0)
+                                pageBrightness.add(0f)
+                                pageContrast.add(1f)
                             }
-                            syncSlidersToCurrentPage()
-                            updatePageDisplay()
-                            rebuildFilterThumbnails()
+                            currentIndex = originalBitmaps.size - 1
                         }
+                        syncSlidersToCurrentPage()
+                        updatePageDisplay()
+                        rebuildFilterThumbnails()
                     }
                 }.start()
             }
@@ -165,20 +153,6 @@ class ScanPreviewActivity : AppCompatActivity() {
             }
         }
 
-        val rawReplaceName = intent.getStringExtra("REPLACE_PAGE_NAME")
-        val rawOrigHash = intent.getStringExtra("EXPECTED_ORIG_SHA256")
-        val rawOrigSize = intent.getLongExtra("EXPECTED_ORIG_SIZE", -1L)
-        if (validatedTargetFolder != null &&
-            !rawReplaceName.isNullOrBlank() &&
-            ProjectStorageLockManager.isValidPageFileName(rawReplaceName) &&
-            !rawOrigHash.isNullOrBlank() &&
-            rawOrigSize > 0L
-        ) {
-            replacePageName = rawReplaceName
-            expectedOrigSha256 = rawOrigHash
-            expectedOrigSize = rawOrigSize
-        }
-
         val density = resources.displayMetrics.density
         val dp = { v: Int -> (v * density).toInt() }
 
@@ -190,8 +164,8 @@ class ScanPreviewActivity : AppCompatActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xFF14532D.toInt())
-            setPadding(dp(8), dp(8), dp(10), dp(8))
+            setBackgroundColor(0xFF18181B.toInt())
+            setPadding(dp(8), dp(8), dp(10), dp(6))
         }
 
         val btnBack = MaterialButton(this).apply {
@@ -204,9 +178,7 @@ class ScanPreviewActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 0)
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0x00000000)
-            setOnClickListener {
-                if (!isSavingInProgress) finish()
-            }
+            setOnClickListener { finish() }
         }
 
         val defaultDocName = validatedTargetFolder?.name
@@ -217,8 +189,8 @@ class ScanPreviewActivity : AppCompatActivity() {
             hint = "Document Name"
             textSize = 14f
             setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFFBBF7D0.toInt())
-            setBackgroundColor(0x26FFFFFF)
+            setHintTextColor(0xFFA1A1AA.toInt())
+            setBackgroundColor(0x22FFFFFF)
             setPadding(dp(10), dp(6), dp(10), dp(6))
             isSingleLine = true
             isEnabled = (validatedTargetFolder == null)
@@ -227,21 +199,17 @@ class ScanPreviewActivity : AppCompatActivity() {
             }
         }
 
-        btnShareQuick = makeZeroClipButton("PDF", 0xFFEA580C.toInt(), 0xFFFFFFFF.toInt(), 12f, dp).apply {
+        val btnShareQuick = makeZeroClipButton("PDF", 0xFFEA580C.toInt(), 0xFFFFFFFF.toInt(), 12f, dp).apply {
             layoutParams = LinearLayout.LayoutParams(dp(56), dp(38)).apply { marginEnd = dp(6) }
             setOnClickListener {
-                if (editedBitmaps.isNotEmpty() && !isSavingInProgress) {
-                    saveProjectAndFinish(shareImmediately = true)
-                }
+                if (editedBitmaps.isNotEmpty()) saveProjectAndFinish(shareImmediately = true)
             }
         }
 
-        btnDone = makeZeroClipButton("Done", 0xFFFFFFFF.toInt(), 0xFF14532D.toInt(), 13f, dp).apply {
+        val btnDone = makeZeroClipButton("Done", 0xFF16A34A.toInt(), 0xFFFFFFFF.toInt(), 13f, dp).apply {
             layoutParams = LinearLayout.LayoutParams(dp(68), dp(38))
             setOnClickListener {
-                if (editedBitmaps.isNotEmpty() && !isSavingInProgress) {
-                    saveProjectAndFinish(shareImmediately = false)
-                }
+                if (editedBitmaps.isNotEmpty()) saveProjectAndFinish(shareImmediately = false)
             }
         }
 
@@ -256,7 +224,7 @@ class ScanPreviewActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
-            ).apply { setMargins(dp(10), dp(4), dp(10), dp(2)) }
+            ).apply { setMargins(dp(10), dp(2), dp(10), dp(2)) }
             setBackgroundColor(0xFF18181B.toInt())
         }
 
@@ -266,6 +234,13 @@ class ScanPreviewActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
             scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+
+        overlayView = StampOverlayView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
         }
 
         tvLoadingBanner = TextView(this).apply {
@@ -282,6 +257,7 @@ class ScanPreviewActivity : AppCompatActivity() {
         }
 
         stageFrame.addView(ivPreview)
+        stageFrame.addView(overlayView)
         stageFrame.addView(tvLoadingBanner)
         root.addView(stageFrame)
 
@@ -331,7 +307,7 @@ class ScanPreviewActivity : AppCompatActivity() {
             text = "Apply to all pages"
             textSize = 11.5f
             setTextColor(0xFFE4E4E7.toInt())
-            buttonTintList = ColorStateList.valueOf(0xFFEA580C.toInt())
+            buttonTintList = android.content.res.ColorStateList.valueOf(0xFF22C55E.toInt())
         }
 
         navAndApplyRow.addView(btnPrev)
@@ -407,6 +383,43 @@ class ScanPreviewActivity : AppCompatActivity() {
         adjustBar.addView(contrastRow)
         root.addView(adjustBar)
 
+        stampControlsBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF27272A.toInt())
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            visibility = View.GONE
+        }
+
+        val btnStampSmaller = makeZeroClipButton("Size -", 0xFF3F3F46.toInt(), 0xFFFFFFFF.toInt(), 11f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(60), dp(36))
+            setOnClickListener { overlayView.adjustScale(-0.15f) }
+        }
+
+        val btnStampBigger = makeZeroClipButton("Size +", 0xFF3F3F46.toInt(), 0xFFFFFFFF.toInt(), 11f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(60), dp(36)).apply { marginStart = dp(6) }
+            setOnClickListener { overlayView.adjustScale(0.15f) }
+        }
+
+        val btnClearStamp = makeZeroClipButton("Remove", 0xFF450A0A.toInt(), 0xFFFCA5A5.toInt(), 11f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(68), dp(36)).apply { marginStart = dp(6) }
+            setOnClickListener {
+                overlayView.clearStamp()
+                stampControlsBar.visibility = View.GONE
+            }
+        }
+
+        val btnFixStamp = makeZeroClipButton("✓ Fix on Page", 0xFF16A34A.toInt(), 0xFFFFFFFF.toInt(), 12f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(6) }
+            setOnClickListener { burnStampOntoCurrentPage() }
+        }
+
+        stampControlsBar.addView(btnStampSmaller)
+        stampControlsBar.addView(btnStampBigger)
+        stampControlsBar.addView(btnClearStamp)
+        stampControlsBar.addView(btnFixStamp)
+        root.addView(stampControlsBar)
+
         val filterScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             setBackgroundColor(0xFF27272A.toInt())
@@ -422,7 +435,7 @@ class ScanPreviewActivity : AppCompatActivity() {
 
         val bottomToolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xFF14532D.toInt())
+            setBackgroundColor(0xFF18181B.toInt())
             setPadding(dp(2), dp(6), dp(2), dp(8))
         }
 
@@ -431,9 +444,8 @@ class ScanPreviewActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener {
-                    if (editedBitmaps.isNotEmpty() && !isSavingInProgress) onClick()
-                }
+                setOnClickListener { if (editedBitmaps.isNotEmpty()) onClick() }
+
                 val tvIcon = TextView(this@ScanPreviewActivity).apply {
                     text = icon
                     textSize = 15f
@@ -442,9 +454,9 @@ class ScanPreviewActivity : AppCompatActivity() {
                 }
                 val tvLbl = TextView(this@ScanPreviewActivity).apply {
                     text = label
-                    textSize = 10.5f
+                    textSize = 10f
                     maxLines = 1
-                    setTextColor(0xFFFFFFFF.toInt())
+                    setTextColor(0xFFD4D4D8.toInt())
                     gravity = Gravity.CENTER
                 }
                 addView(tvIcon)
@@ -454,15 +466,13 @@ class ScanPreviewActivity : AppCompatActivity() {
 
         bottomToolbar.addView(makeBottomTool("📷", "Retake") {
             isRetakeMode = true
-            launchScannerForMore(1)
+            launchScannerForMore(pageLimit = 1)
         })
 
-        if (replacePageName == null) {
-            bottomToolbar.addView(makeBottomTool("➕", "Add") {
-                isRetakeMode = false
-                launchScannerForMore(20)
-            })
-        }
+        bottomToolbar.addView(makeBottomTool("➕", "Add") {
+            isRetakeMode = false
+            launchScannerForMore(pageLimit = 20)
+        })
 
         bottomToolbar.addView(makeBottomTool("↺", "Left") {
             rotateCurrentPageLeft()
@@ -474,6 +484,10 @@ class ScanPreviewActivity : AppCompatActivity() {
 
         bottomToolbar.addView(makeBottomTool("☀️", "Adjust") {
             adjustBar.visibility = if (adjustBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        })
+
+        bottomToolbar.addView(makeBottomTool("🔏", "Mohar") {
+            openStampAndSignMenu()
         })
 
         root.addView(bottomToolbar)
@@ -508,8 +522,6 @@ class ScanPreviewActivity : AppCompatActivity() {
             return
         }
 
-        val initialFilterMode = if (replacePageName != null) 2 else 0
-
         Thread {
             val loadedOrig = ArrayList<Bitmap>()
             val loadedEdit = ArrayList<Bitmap>()
@@ -518,27 +530,26 @@ class ScanPreviewActivity : AppCompatActivity() {
                 val parsedUri = Uri.parse(uriStr)
                 decodeUltraHdUri(parsedUri, 2800)?.let { bmp ->
                     loadedOrig.add(bmp)
-                    loadedEdit.add(renderFilteredPage(bmp, initialFilterMode, 0f, 1f))
+                    loadedEdit.add(renderFilteredPage(bmp, 0, 0f, 1f))
                 }
             }
 
             runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    tvLoadingBanner.visibility = View.GONE
-                    if (loadedOrig.isEmpty()) {
-                        Toast.makeText(this, "Could not load photo, please try again", Toast.LENGTH_SHORT).show()
-                        finish()
-                    } else {
-                        originalBitmaps.addAll(loadedOrig)
-                        editedBitmaps.addAll(loadedEdit)
-                        repeat(loadedOrig.size) {
-                            pageFilterModes.add(initialFilterMode)
-                            pageBrightness.add(0f)
-                            pageContrast.add(1f)
-                        }
-                        updatePageDisplay()
-                        rebuildFilterThumbnails()
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                tvLoadingBanner.visibility = View.GONE
+                if (loadedOrig.isEmpty()) {
+                    Toast.makeText(this, "Could not load photo, please try again", Toast.LENGTH_SHORT).show()
+                    finish()
+                } else {
+                    originalBitmaps.addAll(loadedOrig)
+                    editedBitmaps.addAll(loadedEdit)
+                    repeat(loadedOrig.size) {
+                        pageFilterModes.add(0)
+                        pageBrightness.add(0f)
+                        pageContrast.add(1f)
                     }
+                    updatePageDisplay()
+                    rebuildFilterThumbnails()
                 }
             }
         }.start()
@@ -603,6 +614,7 @@ class ScanPreviewActivity : AppCompatActivity() {
         }
     }
 
+    // Fast 3x3 Unsharp-Mask Text Sharpening Filter so small print becomes crisp & readable
     private fun sharpenDocumentText(src: Bitmap): Bitmap {
         val w = src.width
         val h = src.height
@@ -691,8 +703,8 @@ class ScanPreviewActivity : AppCompatActivity() {
                 }
                 radius = 8f * density
                 cardElevation = 0f
-                setCardBackgroundColor(if (isSelected) 0xFF14532D.toInt() else 0xFF3F3F46.toInt())
-                strokeColor = if (isSelected) 0xFFEA580C.toInt() else 0xFF52525B.toInt()
+                setCardBackgroundColor(if (isSelected) 0xFF16A34A.toInt() else 0xFF3F3F46.toInt())
+                strokeColor = if (isSelected) 0xFF22C55E.toInt() else 0xFF52525B.toInt()
                 strokeWidth = (2f * density).toInt()
             }
 
@@ -725,7 +737,6 @@ class ScanPreviewActivity : AppCompatActivity() {
             card.addView(col)
 
             card.setOnClickListener {
-                if (isSavingInProgress) return@setOnClickListener
                 if (cbApplyToAll.isChecked) {
                     for (i in originalBitmaps.indices) {
                         pageFilterModes[i] = modeIdx
@@ -776,32 +787,32 @@ class ScanPreviewActivity : AppCompatActivity() {
         var baseBrightness = 0f
 
         when (mode) {
-            0 -> {
+            0 -> { // Doc Sharp HD (Default crisp text + white paper)
                 cm.setSaturation(1.15f)
                 baseContrast = 1.44f
                 baseBrightness = 22f
             }
-            1 -> {
+            1 -> { // No shadow
                 cm.setSaturation(1.1f)
                 baseContrast = 1.52f
                 baseBrightness = 34f
             }
-            2 -> {
+            2 -> { // Original
                 cm.setSaturation(1.0f)
                 baseContrast = 1.0f
                 baseBrightness = 0f
             }
-            3 -> {
+            3 -> { // Magic Color
                 cm.setSaturation(1.32f)
                 baseContrast = 1.38f
                 baseBrightness = 14f
             }
-            4 -> {
+            4 -> { // Doc Clear (High-contrast B&W print)
                 cm.setSaturation(0.15f)
                 baseContrast = 1.72f
                 baseBrightness = 24f
             }
-            5 -> {
+            5 -> { // Grayscale
                 cm.setSaturation(0f)
                 baseContrast = 1.78f
                 baseBrightness = 18f
@@ -881,7 +892,7 @@ class ScanPreviewActivity : AppCompatActivity() {
             setOnClickListener { cropView.resetCorners() }
         }
 
-        val btnApply = makeZeroClipButton("✓ Straighten & Apply", 0xFF14532D.toInt(), 0xFFFFFFFF.toInt(), 12.5f, dp).apply {
+        val btnApply = makeZeroClipButton("✓ Straighten & Apply", 0xFF16A34A.toInt(), 0xFFFFFFFF.toInt(), 12.5f, dp).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(42), 1.3f)
             setOnClickListener {
                 val warped = cropView.extractWarpedFlatBitmap()
@@ -938,6 +949,12 @@ class ScanPreviewActivity : AppCompatActivity() {
         return dir
     }
 
+    private fun getSecureVaultAssetsDir(): File {
+        val dir = File(filesDir, "DocMitra/Stamps")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
     private fun sanitizeFileName(raw: String, fallback: String): String {
         val cleaned = raw.replace("[^a-zA-Z0-9\\u0900-\\u097F_\\- ]".toRegex(), "")
             .replace("..", "")
@@ -946,175 +963,300 @@ class ScanPreviewActivity : AppCompatActivity() {
         return cleaned.ifEmpty { fallback }
     }
 
-    private fun setSavingUiState(saving: Boolean) {
-        isSavingInProgress = saving
-        btnDone.isEnabled = !saving
-        btnShareQuick.isEnabled = !saving
-        tvLoadingBanner.text = "Saving Safely..."
-        tvLoadingBanner.visibility = if (saving) View.VISIBLE else View.GONE
+    private fun openStampAndSignMenu() {
+        val assetsDir = getSecureVaultAssetsDir()
+        val savedMoharFile = File(assetsDir, "saved_mohar.png")
+        val savedSignFile = File(assetsDir, "saved_sign.png")
+
+        val options = ArrayList<String>()
+        options.add("🔏 Create Custom Mohar / Seal")
+        if (savedMoharFile.exists()) options.add("📌 Use Saved Mohar")
+        options.add("✍️ Draw Digital Signature")
+        if (savedSignFile.exists()) options.add("🖊️ Use Saved Signature")
+        options.add("📋 'SELF ATTESTED' + Date")
+        options.add("⚖️ 'CERTIFIED TRUE COPY'")
+
+        AlertDialog.Builder(this)
+            .setTitle("Add Mohar / Signature")
+            .setItems(options.toTypedArray()) { _, which ->
+                val choice = options[which]
+                when {
+                    choice.contains("Create Custom Mohar") -> promptCreateCustomMohar(savedMoharFile)
+                    choice.contains("Use Saved Mohar") -> {
+                        BitmapFactory.decodeFile(savedMoharFile.absolutePath)?.let { placeStampOnOverlay(it) }
+                    }
+                    choice.contains("Draw Digital Signature") -> promptDrawSignature(savedSignFile)
+                    choice.contains("Use Saved Signature") -> {
+                        BitmapFactory.decodeFile(savedSignFile.absolutePath)?.let { placeStampOnOverlay(it) }
+                    }
+                    choice.contains("SELF ATTESTED") -> {
+                        val dateStr = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date())
+                        placeStampOnOverlay(generateBoxStampBitmap("SELF ATTESTED", "Date: $dateStr", Color.rgb(18, 56, 168)))
+                    }
+                    choice.contains("CERTIFIED TRUE COPY") -> {
+                        val dateStr = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date())
+                        placeStampOnOverlay(generateBoxStampBitmap("CERTIFIED TRUE COPY", "Verified • $dateStr", Color.rgb(185, 28, 28)))
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun promptCreateCustomMohar(saveFile: File) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 10)
+        }
+        val etLine1 = EditText(this).apply { hint = "Top Line (e.g. ADV. VICKY TIWARI)"; isSingleLine = true }
+        val etLine2 = EditText(this).apply { hint = "Middle / Title (e.g. ADVOCATE)"; isSingleLine = true }
+        val etLine3 = EditText(this).apply { hint = "Bottom / Place (e.g. HIGH COURT LUCKNOW)"; isSingleLine = true }
+        layout.addView(etLine1)
+        layout.addView(etLine2)
+        layout.addView(etLine3)
+
+        AlertDialog.Builder(this)
+            .setTitle("Design Your Mohar")
+            .setView(layout)
+            .setPositiveButton("Round Mohar") { _, _ ->
+                val bmp = generateRoundMoharBitmap(
+                    etLine1.text.toString().trim().ifEmpty { "AUTHORIZED SEAL" },
+                    etLine2.text.toString().trim().ifEmpty { "VERIFIED" },
+                    etLine3.text.toString().trim().ifEmpty { "INDIA" },
+                    Color.rgb(20, 62, 175)
+                )
+                FileOutputStream(saveFile).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+                placeStampOnOverlay(bmp)
+            }
+            .setNeutralButton("Box Mohar") { _, _ ->
+                val l2 = listOf(etLine2.text.toString().trim(), etLine3.text.toString().trim())
+                    .filter { it.isNotEmpty() }.joinToString(" | ")
+                val bmp = generateBoxStampBitmap(
+                    etLine1.text.toString().trim().ifEmpty { "AUTHORIZED SEAL" },
+                    l2,
+                    Color.rgb(20, 62, 175)
+                )
+                FileOutputStream(saveFile).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+                placeStampOnOverlay(bmp)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun promptDrawSignature(saveFile: File) {
+        val pad = SignatureDrawView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (180 * resources.displayMetrics.density).toInt()
+            )
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Sign with Finger")
+            .setView(pad)
+            .setPositiveButton("Apply & Save") { _, _ ->
+                val bmp = pad.exportSignatureBitmap()
+                if (bmp != null) {
+                    FileOutputStream(saveFile).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+                    placeStampOnOverlay(bmp)
+                }
+            }
+            .setNeutralButton("Clear") { _, _ -> promptDrawSignature(saveFile) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun placeStampOnOverlay(stampBmp: Bitmap) {
+        overlayView.applyStampBitmap(stampBmp)
+        stampControlsBar.visibility = View.VISIBLE
+        Toast.makeText(this, "Drag Mohar/Sign anywhere, then tap '✓ Fix on Page'", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun burnStampOntoCurrentPage() {
+        val stampBmp = overlayView.activeStamp ?: return
+        val basePage = editedBitmaps[currentIndex]
+
+        val viewW = ivPreview.width.toFloat()
+        val viewH = ivPreview.height.toFloat()
+        if (viewW <= 0f || viewH <= 0f) return
+
+        val scale = min(viewW / basePage.width.toFloat(), viewH / basePage.height.toFloat())
+        val displayedW = basePage.width * scale
+        val displayedH = basePage.height * scale
+        val offsetX = (viewW - displayedW) / 2f
+        val offsetY = (viewH - displayedH) / 2f
+
+        val targetLeft = ((overlayView.stampX - offsetX) / scale)
+        val targetTop = ((overlayView.stampY - offsetY) / scale)
+        val targetW = ((stampBmp.width * overlayView.stampScale) / scale)
+        val targetH = ((stampBmp.height * overlayView.stampScale) / scale)
+
+        val merged = basePage.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(merged)
+        canvas.drawBitmap(
+            stampBmp,
+            null,
+            RectF(targetLeft, targetTop, targetLeft + targetW, targetTop + targetH),
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        )
+
+        editedBitmaps[currentIndex] = merged
+        originalBitmaps[currentIndex] = merged
+        ivPreview.setImageBitmap(merged)
+        overlayView.clearStamp()
+        stampControlsBar.visibility = View.GONE
+        Toast.makeText(this, "Fixed onto page!", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun generateBoxStampBitmap(title: String, subtitle: String, inkColor: Int): Bitmap {
+        val w = 560
+        val h = 180
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+        }
+        canvas.drawRoundRect(RectF(8f, 8f, w - 8f, h - 8f), 14f, 14f, borderPaint)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            textSize = if (title.length > 20) 27f else 34f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            textSize = if (subtitle.length > 28) 18f else 22f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        if (subtitle.isEmpty()) canvas.drawText(title, w / 2f, h / 2f + 12f, titlePaint)
+        else {
+            canvas.drawText(title, w / 2f, 76f, titlePaint)
+            canvas.drawText(subtitle, w / 2f, 128f, subPaint)
+        }
+        return bmp
+    }
+
+    private fun generateRoundMoharBitmap(topText: String, centerText: String, bottomText: String, inkColor: Int): Bitmap {
+        val size = 420
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+
+        val outerRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inkColor; style = Paint.Style.STROKE; strokeWidth = 8f }
+        val innerRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inkColor; style = Paint.Style.STROKE; strokeWidth = 3.5f }
+        canvas.drawCircle(cx, cy, 192f, outerRing)
+        canvas.drawCircle(cx, cy, 178f, innerRing)
+        canvas.drawCircle(cx, cy, 118f, innerRing)
+
+        val arcPaintTop = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            textSize = if (topText.length > 18) 20f else 24f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val topArc = Path().apply { addArc(RectF(cx - 146f, cy - 146f, cx + 146f, cy + 146f), 190f, 160f) }
+        canvas.drawTextOnPath(topText.uppercase(Locale.getDefault()), topArc, 0f, 0f, arcPaintTop)
+
+        val arcPaintBot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            textSize = if (bottomText.length > 18) 19f else 23f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val bottomArc = Path().apply { addArc(RectF(cx - 152f, cy - 152f, cx + 152f, cy + 152f), 165f, -150f) }
+        canvas.drawTextOnPath(bottomText.uppercase(Locale.getDefault()), bottomArc, 0f, 0f, arcPaintBot)
+
+        val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            textSize = if (centerText.length > 12) 22f else 26f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("★ $centerText ★", cx, cy + 9f, centerPaint)
+        return bmp
     }
 
     private fun saveProjectAndFinish(shareImmediately: Boolean) {
-        if (isSavingInProgress) return
-        setSavingUiState(true)
+        try {
+            if (overlayView.activeStamp != null) burnStampOntoCurrentPage()
+            saveCopiesToGalleryQuietly()
 
-        val bitmapsSnapshot = ArrayList(editedBitmaps)
-        val rawTitle = etDocTitle.text.toString()
-        val targetFolderSnapshot = validatedTargetFolder
-        val targetReplaceName = replacePageName
-        val origShaSnapshot = expectedOrigSha256
-        val origSizeSnapshot = expectedOrigSize
-
-        ProjectStorageLockManager.storageExecutor.execute {
-            try {
-                val projectDir: File = if (targetFolderSnapshot != null) {
-                    targetFolderSnapshot
-                } else {
-                    val fallback = "Doc_${SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())}"
-                    val cleanName = sanitizeFileName(rawTitle, fallback)
-                    File(getSecureProjectsRoot(), cleanName).apply {
-                        if (!exists()) mkdirs()
-                    }
-                }
-
-                if (targetReplaceName != null &&
-                    origShaSnapshot != null &&
-                    origSizeSnapshot > 0L &&
-                    bitmapsSnapshot.size == 1
-                ) {
-                    val encodedBytes = ProjectStorageLockManager.encodeBitmapToValidatedJpegBytes(bitmapsSnapshot[0], 96)
-                    val res = ProjectStorageLockManager.replacePageWithWal(
-                        projectDir = projectDir,
-                        targetPageName = targetReplaceName,
-                        newJpegBytes = encodedBytes,
-                        expectedOrigSha256 = origShaSnapshot,
-                        expectedOrigSize = origSizeSnapshot
-                    )
-
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            setSavingUiState(false)
-                            when (res.status) {
-                                ProjectStorageLockManager.ReplaceStatus.SUCCESS -> {
-                                    saveCopiesToGalleryQuietly(bitmapsSnapshot)
-                                    Toast.makeText(this, "Page updated safely!", Toast.LENGTH_SHORT).show()
-                                    completePostSaveNavigation(projectDir, shareImmediately)
-                                }
-                                ProjectStorageLockManager.ReplaceStatus.CONFLICT_ORIGINAL_CHANGED -> {
-                                    AlertDialog.Builder(this)
-                                        .setTitle("Original Page Changed")
-                                        .setMessage("The original page on disk changed while you were editing. Save your edit as a new page instead?")
-                                        .setPositiveButton("Save as New Page") { _, _ ->
-                                            replacePageName = null
-                                            expectedOrigSha256 = null
-                                            expectedOrigSize = -1L
-                                            saveProjectAndFinish(shareImmediately)
-                                        }
-                                        .setNegativeButton("Cancel", null)
-                                        .show()
-                                }
-                                else -> {
-                                    Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    ProjectStorageLockManager.withProjectLock(projectDir) {
-                        ProjectStorageLockManager.recoverProjectIfIdle(projectDir)
-
-                        val existingPages = projectDir.listFiles { f ->
-                            f.isFile && ProjectStorageLockManager.isValidPageFileName(f.name)
-                        }?.sortedBy { it.name } ?: emptyList()
-
-                        var nextNum = existingPages.size + 1
-                        for (bmp in bitmapsSnapshot) {
-                            var pageFile = File(projectDir, String.format(Locale.US, "page_%04d.jpg", nextNum))
-                            while (pageFile.exists()) {
-                                nextNum++
-                                pageFile = File(projectDir, String.format(Locale.US, "page_%04d.jpg", nextNum))
-                            }
-                            val jpegBytes = ProjectStorageLockManager.encodeBitmapToValidatedJpegBytes(bmp, 96)
-                            val stageTmp = File(projectDir, "${pageFile.name}.add.tmp")
-                            if (stageTmp.exists()) stageTmp.delete()
-                            ProjectStorageLockManager.writeBytesWithSync(stageTmp, jpegBytes)
-                            if (!ProjectStorageLockManager.validateJpegStrict(stageTmp)) {
-                                stageTmp.delete()
-                                throw IllegalStateException("Encoded page failed integrity verification")
-                            }
-                            ProjectStorageLockManager.atomicRename(stageTmp, pageFile)
-                            nextNum++
-                        }
-                        ProjectStorageLockManager.syncDirectoryMandatory(projectDir)
-                        projectDir.setLastModified(System.currentTimeMillis())
-                    }
-
-                    saveCopiesToGalleryQuietly(bitmapsSnapshot)
-
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            setSavingUiState(false)
-                            Toast.makeText(this, "Saved Ultra-HD in '${projectDir.name}'!", Toast.LENGTH_SHORT).show()
-                            completePostSaveNavigation(projectDir, shareImmediately)
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    if (!isFinishing && !isDestroyed) {
-                        setSavingUiState(false)
-                        Toast.makeText(this, "Save error: ${e.message}", Toast.LENGTH_LONG).show()
-                    }
-                }
+            val projectDir: File
+            if (validatedTargetFolder != null) {
+                projectDir = validatedTargetFolder!!
+            } else {
+                val fallback = "Doc_${SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())}"
+                val cleanName = sanitizeFileName(etDocTitle.text.toString(), fallback)
+                projectDir = File(getSecureProjectsRoot(), cleanName)
+                if (!projectDir.exists()) projectDir.mkdirs()
             }
-        }
-    }
 
-    private fun completePostSaveNavigation(projectDir: File, shareImmediately: Boolean) {
-        if (shareImmediately) {
-            val allProjectPages = projectDir.listFiles { f ->
-                f.isFile && ProjectStorageLockManager.isValidPageFileName(f.name)
+            val existingPages = projectDir.listFiles { f ->
+                f.isFile && f.extension.equals("jpg", ignoreCase = true)
             }?.sortedBy { it.name } ?: emptyList()
 
-            val cachePdf = File(cacheDir, "${projectDir.name}.pdf")
-            val pdfDoc = PdfDocument()
-            allProjectPages.forEachIndexed { idx, imgFile ->
-                val b = BitmapFactory.decodeFile(imgFile.absolutePath)
-                if (b != null) {
-                    val info = PdfDocument.PageInfo.Builder(b.width, b.height, idx + 1).create()
-                    val page = pdfDoc.startPage(info)
-                    page.canvas.drawBitmap(b, 0f, 0f, null)
-                    pdfDoc.finishPage(page)
-                    b.recycle()
+            var nextNum = existingPages.size + 1
+            for (bmp in editedBitmaps) {
+                var pageFile = File(projectDir, String.format(Locale.US, "page_%04d.jpg", nextNum))
+                while (pageFile.exists()) {
+                    nextNum++
+                    pageFile = File(projectDir, String.format(Locale.US, "page_%04d.jpg", nextNum))
                 }
+                // 98% Ultra-HD JPEG Quality so saved letters are razor sharp
+                FileOutputStream(pageFile).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 98, out) }
+                nextNum++
             }
-            FileOutputStream(cachePdf).use { out -> pdfDoc.writeTo(out) }
-            pdfDoc.close()
+            projectDir.setLastModified(System.currentTimeMillis())
 
-            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", cachePdf)
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            Toast.makeText(this, "Saved Ultra-HD in '${projectDir.name}'!", Toast.LENGTH_SHORT).show()
+
+            if (shareImmediately) {
+                val allProjectPages = projectDir.listFiles { f ->
+                    f.isFile && f.extension.equals("jpg", ignoreCase = true)
+                }?.sortedBy { it.name } ?: emptyList()
+
+                val cachePdf = File(cacheDir, "${projectDir.name}.pdf")
+                val pdfDoc = PdfDocument()
+                allProjectPages.forEachIndexed { idx, imgFile ->
+                    val b = BitmapFactory.decodeFile(imgFile.absolutePath)
+                    if (b != null) {
+                        val info = PdfDocument.PageInfo.Builder(b.width, b.height, idx + 1).create()
+                        val page = pdfDoc.startPage(info)
+                        page.canvas.drawBitmap(b, 0f, 0f, null)
+                        pdfDoc.finishPage(page)
+                    }
+                }
+                FileOutputStream(cachePdf).use { out -> pdfDoc.writeTo(out) }
+                pdfDoc.close()
+
+                val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", cachePdf)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/pdf"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(shareIntent, "Share HD PDF"))
+            } else {
+                val homeIntent = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                startActivity(homeIntent)
+                finish()
             }
-            startActivity(Intent.createChooser(shareIntent, "Share HD PDF"))
-        } else if (validatedTargetFolder != null) {
-            finish()
-        } else {
-            val homeIntent = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            startActivity(homeIntent)
-            finish()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Save error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun saveCopiesToGalleryQuietly(bitmaps: List<Bitmap>) {
+    private fun saveCopiesToGalleryQuietly() {
         try {
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-            for (i in bitmaps.indices) {
+            for (i in editedBitmaps.indices) {
                 val fileName = "DocMitra_${stamp}_P${i + 1}.jpg"
-                val bmp = bitmaps[i]
+                val bmp = editedBitmaps[i]
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = ContentValues().apply {
                         put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
@@ -1122,15 +1264,14 @@ class ScanPreviewActivity : AppCompatActivity() {
                         put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DocMitra")
                     }
                     val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    uri?.let { contentResolver.openOutputStream(it)?.use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 96, out) } }
+                    uri?.let { contentResolver.openOutputStream(it)?.use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 98, out) } }
                 } else {
                     val picDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "DocMitra")
                     if (!picDir.exists()) picDir.mkdirs()
-                    FileOutputStream(File(picDir, fileName)).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 96, out) }
+                    FileOutputStream(File(picDir, fileName)).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 98, out) }
                 }
             }
-        } catch (_: Exception) {
-        }
+        } catch (_: Exception) {}
     }
 
     private class PerspectiveMagnifierCropView(context: Context) : View(context) {
@@ -1142,7 +1283,7 @@ class ScanPreviewActivity : AppCompatActivity() {
         private var touchY = 0f
 
         private val quadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF16A34A.toInt()
+            color = 0xFF22C55E.toInt()
             style = Paint.Style.STROKE
             strokeWidth = 5f
         }
@@ -1168,22 +1309,21 @@ class ScanPreviewActivity : AppCompatActivity() {
 
         fun resetCorners() {
             val b = srcBmp ?: return
-            if (width > 0 && height > 0) {
-                val s = min(width.toFloat() / b.width.toFloat(), height.toFloat() / b.height.toFloat())
-                val dw = b.width * s
-                val dh = b.height * s
-                val l = (width - dw) / 2f
-                val t = (height - dh) / 2f
-                imgRect.set(l, t, l + dw, t + dh)
+            if (width <= 0 || height <= 0) return
+            val s = min(width.toFloat() / b.width.toFloat(), height.toFloat() / b.height.toFloat())
+            val dw = b.width * s
+            val dh = b.height * s
+            val l = (width - dw) / 2f
+            val t = (height - dh) / 2f
+            imgRect.set(l, t, l + dw, t + dh)
 
-                val padX = dw * 0.07f
-                val padY = dh * 0.07f
-                corners[0].set(l + padX, t + padY)
-                corners[1].set(l + dw - padX, t + padY)
-                corners[2].set(l + dw - padX, t + dh - padY)
-                corners[3].set(l + padX, t + dh - padY)
-                invalidate()
-            }
+            val padX = dw * 0.07f
+            val padY = dh * 0.07f
+            corners[0].set(l + padX, t + padY)
+            corners[1].set(l + dw - padX, t + padY)
+            corners[2].set(l + dw - padX, t + dh - padY)
+            corners[3].set(l + padX, t + dh - padY)
+            invalidate()
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -1315,6 +1455,106 @@ class ScanPreviewActivity : AppCompatActivity() {
             canvas.drawColor(Color.WHITE)
             canvas.drawBitmap(b, warpMatrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
             return result
+        }
+    }
+
+    private class StampOverlayView(context: Context) : View(context) {
+        var activeStamp: Bitmap? = null
+        var stampX = 120f
+        var stampY = 260f
+        var stampScale = 0.65f
+        private var lastTouchX = 0f
+        private var lastTouchY = 0f
+        private var isDragging = false
+
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF16A34A.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+
+        fun applyStampBitmap(bmp: Bitmap) {
+            activeStamp = bmp
+            val viewW = if (width > 0) width.toFloat() else 800f
+            val viewH = if (height > 0) height.toFloat() else 1000f
+            stampScale = (viewW * 0.42f / bmp.width.coerceAtLeast(1)).coerceIn(0.25f, 1.2f)
+            stampX = (viewW - bmp.width * stampScale) / 2f
+            stampY = (viewH - bmp.height * stampScale) / 2f
+            invalidate()
+        }
+
+        fun adjustScale(delta: Float) {
+            stampScale = (stampScale + delta).coerceIn(0.2f, 2.0f)
+            invalidate()
+        }
+
+        fun clearStamp() {
+            activeStamp = null
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val bmp = activeStamp ?: return
+            val dest = RectF(stampX, stampY, stampX + bmp.width * stampScale, stampY + bmp.height * stampScale)
+            canvas.drawBitmap(bmp, null, dest, null)
+            canvas.drawRect(dest, borderPaint)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val bmp = activeStamp ?: return false
+            val w = bmp.width * stampScale
+            val h = bmp.height * stampScale
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (event.x >= stampX - 30f && event.x <= stampX + w + 30f &&
+                        event.y >= stampY - 30f && event.y <= stampY + h + 30f) {
+                        isDragging = true
+                        lastTouchX = event.x
+                        lastTouchY = event.y
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (isDragging) {
+                        stampX += event.x - lastTouchX
+                        stampY += event.y - lastTouchY
+                        lastTouchX = event.x
+                        lastTouchY = event.y
+                        invalidate()
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> isDragging = false
+            }
+            return false
+        }
+    }
+
+    private class SignatureDrawView(context: Context) : View(context) {
+        private val signPath = Path()
+        private var hasStrokes = false
+        private val signPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(15, 45, 150)
+            style = Paint.Style.STROKE
+            strokeWidth = 9f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        init { setBackgroundColor(0xFFF8FAFC.toInt()) }
+        override fun onDraw(canvas: Canvas) { super.onDraw(canvas); canvas.drawPath(signPath, signPaint) }
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> { signPath.moveTo(event.x, event.y); hasStrokes = true; invalidate(); return true }
+                MotionEvent.ACTION_MOVE -> { signPath.lineTo(event.x, event.y); invalidate(); return true }
+            }
+            return true
+        }
+        fun exportSignatureBitmap(): Bitmap? {
+            if (!hasStrokes || width <= 0 || height <= 0) return null
+            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            Canvas(bmp).drawPath(signPath, signPaint)
+            return bmp
         }
     }
 }
