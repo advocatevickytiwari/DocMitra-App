@@ -1,43 +1,35 @@
 package com.docmitra.scanner
 
+import android.Manifest
 import android.app.Activity
-import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
+import android.media.MediaActionSound
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.provider.MediaStore
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.TextUtils
-import android.text.style.ForegroundColorSpan
+import android.os.ParcelFileDescriptor
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -50,1266 +42,292 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
-import kotlin.math.max
-import kotlin.math.min
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var contentScroll: ScrollView
-    private lateinit var contentContainer: LinearLayout
-    private lateinit var navHomeBtn: LinearLayout
-    private lateinit var navFilesBtn: LinearLayout
-    private lateinit var navToolsBtn: LinearLayout
-    private lateinit var navSettingsBtn: LinearLayout
+    private var isHindi = false
+    private var sortByName = false
+    private var searchQuery = ""
+    private var targetFolder: String? = null
+    private var tempCamFile: File? = null
+    private var shutter: MediaActionSound? = null
+    @Volatile private var isBusy = false
+    private val bgExec = Executors.newSingleThreadExecutor()
 
-    private var activeTab = 0 // 0 = Home, 1 = Files, 2 = Tools, 3 = Settings
-    private val workerExecutor = Executors.newSingleThreadExecutor()
+    private lateinit var recentDocsContainer: LinearLayout
+    private lateinit var tvAllDocsCount: TextView
+    private lateinit var btnSortDocs: MaterialButton
+    private lateinit var viewDocsTab: LinearLayout
+    private lateinit var viewToolsTab: ScrollView
+    private lateinit var ivTabDocs: ImageView
+    private lateinit var tvTabDocs: TextView
+    private lateinit var ivTabTools: ImageView
+    private lateinit var tvTabTools: TextView
 
-    private val docScannerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
-            val pages = scanResult?.pages
-            if (!pages.isNullOrEmpty()) {
-                val safeUriList = ArrayList<String>()
-                for ((idx, page) in pages.withIndex()) {
-                    try {
-                        val outFile = File(cacheDir, "home_scan_${System.currentTimeMillis()}_$idx.jpg")
-                        contentResolver.openInputStream(page.imageUri)?.use { input ->
-                            FileOutputStream(outFile).use { output -> input.copyTo(output) }
-                        }
-                        if (outFile.exists() && outFile.length() > 0L) {
-                            val persistedUri = FileProvider.getUriForFile(
-                                this,
-                                "${packageName}.fileprovider",
-                                outFile
-                            )
-                            safeUriList.add(persistedUri.toString())
-                        }
-                    } catch (_: Exception) {
-                    }
-                }
-                if (safeUriList.isNotEmpty()) {
-                    val intent = Intent(this, ScanPreviewActivity::class.java).apply {
-                        putStringArrayListExtra("SCAN_URIS", safeUriList)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    startActivity(intent)
-                }
-            }
-        }
+    private val camPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) openDirectCam() else Toast.makeText(this, "Camera permission required", Toast.LENGTH_SHORT).show()
     }
 
-    private val passportPhotoPicker = registerForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            openPassportSheetConfigurator(uri)
-        }
+    private val directCam = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = tempCamFile
+        if (ok && f != null && f.exists() && f.length() > 0) {
+            val u = FileProvider.getUriForFile(this, "${packageName}.fileprovider", f)
+            openStudio(arrayListOf(u.toString()))
+        } else targetFolder = null
+    }
+
+    private val galMulti = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (!uris.isNullOrEmpty()) {
+            val list = ArrayList<String>()
+            for ((i, u) in uris.take(25).withIndex()) copyToCache(u, "g_${System.currentTimeMillis()}_$i.jpg")?.let { list.add(it.toString()) }
+            if (list.isNotEmpty()) openStudio(list) else targetFolder = null
+        } else targetFolder = null
+    }
+
+    private val mlScanner = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val pages = GmsDocumentScanningResult.fromActivityResultIntent(res.data)?.pages
+            if (!pages.isNullOrEmpty()) {
+                val list = ArrayList<String>()
+                for ((i, p) in pages.withIndex()) copyToCache(p.imageUri, "s_${System.currentTimeMillis()}_$i.jpg")?.let { list.add(it.toString()) }
+                if (list.isNotEmpty()) openStudio(list) else targetFolder = null
+            } else targetFolder = null
+        } else targetFolder = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        try { shutter = MediaActionSound().apply { load(MediaActionSound.SHUTTER_CLICK) } } catch (_: Exception) {}
+        setContentView(R.layout.activity_main)
 
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        )
+        recentDocsContainer = findViewById(R.id.recentDocsContainer)
+        tvAllDocsCount = findViewById(R.id.tvAllDocsCount)
+        btnSortDocs = findViewById(R.id.btnSortDocs)
+        viewDocsTab = findViewById(R.id.viewDocsTab)
+        viewToolsTab = findViewById(R.id.viewToolsTab)
+        ivTabDocs = findViewById(R.id.ivTabDocs)
+        tvTabDocs = findViewById(R.id.tvTabDocs)
+        ivTabTools = findViewById(R.id.ivTabTools)
+        tvTabTools = findViewById(R.id.tvTabTools)
 
-        getProjectsRoot()
-
-        val density = resources.displayMetrics.density
-        val dp = { v: Int -> (v * density).toInt() }
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFFFFFFFF.toInt())
+        bgExec.execute {
+            cleanOldCache(); migrateLegacy()
+            runOnUiThread { if (!isFinishing && !isDestroyed) loadDocs() }
         }
 
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xFFFFFFFF.toInt())
-            setPadding(dp(16), dp(12), dp(16), dp(8))
+        findViewById<MaterialButton>(R.id.btnLangToggle).setOnClickListener { isHindi = !isHindi; updateLang() }
+        findViewById<MaterialButton>(R.id.btnAboutInfo).setOnClickListener { startActivity(Intent(this, AboutActivity::class.java)) }
+        findViewById<MaterialButton>(R.id.btnQuickGallery).setOnClickListener { targetFolder = null; galMulti.launch("image/*") }
+        btnSortDocs.setOnClickListener { sortByName = !sortByName; btnSortDocs.text = if (sortByName) "⇅ Sort: Name" else "⇅ Sort: Recent"; loadDocs() }
+        findViewById<MaterialCardView>(R.id.cardCamScan).setOnClickListener {
+            if (!isBusy) { targetFolder = null; playClick(); startMlScanner() }
         }
+        findViewById<LinearLayout>(R.id.navTabDocs).setOnClickListener { switchTab(true) }
+        findViewById<LinearLayout>(R.id.navTabTools).setOnClickListener { switchTab(false) }
 
-        val logoBadge = MaterialCardView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
-                marginEnd = dp(10)
-            }
-            radius = 10f * density
-            cardElevation = 0f
-            setCardBackgroundColor(0xFF14532D.toInt())
-            strokeColor = 0xFFEA580C.toInt()
-            strokeWidth = (1.5f * density).toInt()
-        }
-
-        val logoMark = TextView(this).apply {
-            text = "DM"
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFFFFFFFF.toInt())
-            gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
-        logoBadge.addView(logoMark)
-
-        val brandTitle = TextView(this).apply {
-            text = buildStyledBrandTitle()
-            textSize = 24f
-            setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-
-        val btnSettingsGear = MaterialButton(this).apply {
-            text = "⚙"
-            textSize = 20f
-            minWidth = dp(42)
-            minimumWidth = dp(42)
-            insetTop = 0
-            insetBottom = 0
-            setPadding(0, 0, 0, 0)
-            setTextColor(0xFF0F172A.toInt())
-            setBackgroundColor(0x00000000)
-            setOnClickListener {
-                activeTab = 3
-                updateBottomNavVisuals(dp)
-                renderActiveTab(dp)
-            }
-        }
-
-        topBar.addView(logoBadge)
-        topBar.addView(brandTitle)
-        topBar.addView(btnSettingsGear)
-        root.addView(topBar)
-
-        contentScroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-            setBackgroundColor(0xFFFFFFFF.toInt())
-        }
-
-        contentContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(6), dp(16), dp(20))
-        }
-        contentScroll.addView(contentContainer)
-        root.addView(contentScroll)
-
-        val navDivider = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
-            setBackgroundColor(0xFFE2E8F0.toInt())
-        }
-        root.addView(navDivider)
-
-        val bottomNav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xFFFFFFFF.toInt())
-            setPadding(dp(6), dp(6), dp(6), dp(8))
-        }
-
-        navHomeBtn = makeNavItem("🏠", "Home", dp) {
-            activeTab = 0
-            updateBottomNavVisuals(dp)
-            renderActiveTab(dp)
-        }
-        navFilesBtn = makeNavItem("📁", "Files", dp) {
-            activeTab = 1
-            updateBottomNavVisuals(dp)
-            renderActiveTab(dp)
-        }
-        navToolsBtn = makeNavItem("🛠", "Tools", dp) {
-            activeTab = 2
-            updateBottomNavVisuals(dp)
-            renderActiveTab(dp)
-        }
-        navSettingsBtn = makeNavItem("⚙", "Settings", dp) {
-            activeTab = 3
-            updateBottomNavVisuals(dp)
-            renderActiveTab(dp)
-        }
-
-        bottomNav.addView(navHomeBtn)
-        bottomNav.addView(navFilesBtn)
-        bottomNav.addView(navToolsBtn)
-        bottomNav.addView(navSettingsBtn)
-        root.addView(bottomNav)
-
-        setContentView(root)
-        updateBottomNavVisuals(dp)
-        renderActiveTab(dp)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        val dp = { v: Int -> (v * resources.displayMetrics.density).toInt() }
-        renderActiveTab(dp)
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        workerExecutor.shutdownNow()
-    }
-
-    private fun buildStyledBrandTitle(): SpannableString {
-        val full = "DocMitra"
-        val span = SpannableString(full)
-        span.setSpan(
-            ForegroundColorSpan(0xFFEA580C.toInt()),
-            0,
-            3,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        )
-        span.setSpan(
-            ForegroundColorSpan(0xFF14532D.toInt()),
-            3,
-            full.length,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        )
-        return span
-    }
-
-    private fun makeNavItem(
-        icon: String,
-        label: String,
-        dp: (Int) -> Int,
-        onClick: () -> Unit
-    ): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            setPadding(dp(2), dp(4), dp(2), dp(2))
-            setOnClickListener { onClick() }
-
-            val tvIco = TextView(this@MainActivity).apply {
-                text = icon
-                textSize = 18f
-                gravity = Gravity.CENTER
-            }
-            val tvLbl = TextView(this@MainActivity).apply {
-                text = label
-                textSize = 11.5f
-                gravity = Gravity.CENTER
-                setPadding(0, dp(2), 0, 0)
-            }
-            addView(tvIco)
-            addView(tvLbl)
-        }
-    }
-
-    private fun updateBottomNavVisuals(dp: (Int) -> Int) {
-        val tabs = listOf(navHomeBtn, navFilesBtn, navToolsBtn, navSettingsBtn)
-        tabs.forEachIndexed { idx, item ->
-            val selected = (idx == activeTab)
-            val tvIco = item.getChildAt(0) as? TextView
-            val tvLbl = item.getChildAt(1) as? TextView
-            tvLbl?.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            tvLbl?.setTextColor(if (selected) 0xFF14532D.toInt() else 0xFF475569.toInt())
-            tvIco?.alpha = if (selected) 1.0f else 0.65f
-            item.setBackgroundColor(if (selected) 0xFFF0FDF4.toInt() else 0x00000000)
-        }
-    }
-
-    private fun renderActiveTab(dp: (Int) -> Int) {
-        contentContainer.removeAllViews()
-        when (activeTab) {
-            0 -> buildHomeDashboard(dp)
-            1 -> buildAllFilesScreen(dp)
-            2 -> buildToolsScreen(dp)
-            3 -> buildSettingsScreen(dp)
-        }
-    }
-
-    private fun buildHomeDashboard(dp: (Int) -> Int) {
-        val density = resources.displayMetrics.density
-
-        val tvHeroTitle = TextView(this).apply {
-            text = "Your documents, simplified"
-            textSize = 23f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFF14532D.toInt())
-        }
-        val tvHeroSub = TextView(this).apply {
-            text = "Scan, organize and share — all in one place"
-            textSize = 14f
-            setTextColor(0xFF334155.toInt())
-            setPadding(0, dp(4), 0, dp(14))
-        }
-        contentContainer.addView(tvHeroTitle)
-        contentContainer.addView(tvHeroSub)
-
-        val scanHeroCard = MaterialCardView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(20) }
-            radius = 18f * density
-            cardElevation = 3f * density
-            setCardBackgroundColor(0xFF14532D.toInt())
-            setOnClickListener { startDocumentScanner() }
-        }
-
-        val heroRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(16), dp(14), dp(16))
-        }
-
-        val leftDocIconBox = MaterialCardView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(64), dp(74)).apply {
-                marginEnd = dp(12)
-            }
-            radius = 12f * density
-            cardElevation = 0f
-            setCardBackgroundColor(0xFF1E6B3B.toInt())
-        }
-        val leftDocIcon = TextView(this).apply {
-            text = "📄"
-            textSize = 30f
-            gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
-        leftDocIconBox.addView(leftDocIcon)
-
-        val dividerLine = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(1), dp(54)).apply {
-                marginEnd = dp(12)
-            }
-            setBackgroundColor(0x44FFFFFF)
-        }
-
-        val centerTextCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val tvScanTitle = TextView(this).apply {
-            text = "Scan Document"
-            textSize = 18.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFFFFFFFF.toInt())
-        }
-        val tvScanSub = TextView(this).apply {
-            text = "Capture pages into PDF"
-            textSize = 13f
-            setTextColor(0xFFDCFCE7.toInt())
-            setPadding(0, dp(3), 0, 0)
-        }
-        centerTextCol.addView(tvScanTitle)
-        centerTextCol.addView(tvScanSub)
-
-        val rightOrangeCircle = MaterialCardView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply {
-                marginStart = dp(8)
-            }
-            radius = 27f * density
-            cardElevation = 0f
-            setCardBackgroundColor(0xFFEA580C.toInt())
-        }
-        val rightScannerGlyph = TextView(this).apply {
-            text = "[ • ]"
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFFFFFFFF.toInt())
-            gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
-        rightOrangeCircle.addView(rightScannerGlyph)
-
-        heroRow.addView(leftDocIconBox)
-        heroRow.addView(dividerLine)
-        heroRow.addView(centerTextCol)
-        heroRow.addView(rightOrangeCircle)
-        scanHeroCard.addView(heroRow)
-        contentContainer.addView(scanHeroCard)
-
-        contentContainer.addView(makeSectionHeader("Quick tools", dp) {
-            activeTab = 2
-            updateBottomNavVisuals(dp)
-            renderActiveTab(dp)
+        findViewById<EditText>(R.id.etSearchDocs).addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { searchQuery = s?.toString()?.trim() ?: ""; loadDocs() }
+            override fun afterTextChanged(s: Editable?) {}
         })
 
-        val row1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-        }
-        row1.addView(makeToolTile("📑", "Merge PDF", 0xFFEA580C.toInt(), dp) {
-            openProjectPickerForPdfAction("merge")
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginEnd = dp(6) }
-        })
-        row1.addView(makeToolTile("🗜", "Compress PDF", 0xFF14532D.toInt(), dp) {
-            openProjectPickerForPdfAction("compress")
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginStart = dp(6) }
-        })
-        contentContainer.addView(row1)
-
-        val row2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(20) }
-        }
-        row2.addView(makeToolTile("🖼", "Passport Photo", 0xFFEA580C.toInt(), dp) {
-            passportPhotoPicker.launch("image/*")
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginEnd = dp(6) }
-        })
-        row2.addView(makeToolTile("🪪", "ID Card Maker", 0xFF14532D.toInt(), dp) {
-            startDocumentScanner()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginStart = dp(6) }
-        })
-        contentContainer.addView(row2)
-
-        contentContainer.addView(makeSectionHeader("Recent documents", dp) {
-            activeTab = 1
-            updateBottomNavVisuals(dp)
-            renderActiveTab(dp)
-        })
-
-        val projects = loadAllProjects()
-        if (projects.isEmpty()) {
-            contentContainer.addView(
-                makeEmptyStateCard("No scanned documents yet. Tap 'Scan Document' above to start.", dp)
-            )
-        } else {
-            projects.take(4).forEach { proj ->
-                contentContainer.addView(makeProjectRowCard(proj, dp))
-            }
-        }
+        setupCards(); switchTab(true)
     }
 
-    private fun buildAllFilesScreen(dp: (Int) -> Int) {
-        val header = TextView(this).apply {
-            text = "All Documents & Projects"
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFF14532D.toInt())
-            setPadding(0, dp(4), 0, dp(12))
-        }
-        contentContainer.addView(header)
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); switchTab(true); loadDocs() }
+    override fun onResume() { super.onResume(); loadDocs() }
+    override fun onDestroy() { super.onDestroy(); try { shutter?.release() } catch (_: Exception) {}; bgExec.shutdownNow() }
 
-        val projects = loadAllProjects()
-        if (projects.isEmpty()) {
-            contentContainer.addView(makeEmptyStateCard("Your saved scans and PDFs will appear here.", dp))
-            return
-        }
+    private fun playClick() { try { shutter?.play(MediaActionSound.SHUTTER_CLICK) } catch (_: Exception) {} }
 
-        projects.forEach { proj ->
-            contentContainer.addView(makeProjectRowCard(proj, dp))
-        }
+    private fun openDirectCam() {
+        try {
+            val f = File(cacheDir, "cam_${System.currentTimeMillis()}.jpg")
+            tempCamFile = f
+            directCam.launch(FileProvider.getUriForFile(this, "${packageName}.fileprovider", f))
+        } catch (e: Exception) { Toast.makeText(this, "Camera error: ${e.message}", Toast.LENGTH_SHORT).show() }
     }
 
-    private fun buildToolsScreen(dp: (Int) -> Int) {
-        val header = TextView(this).apply {
-            text = "Document & Photo Tools"
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFF14532D.toInt())
-            setPadding(0, dp(4), 0, dp(12))
-        }
-        contentContainer.addView(header)
-
-        val tools = listOf(
-            Triple("📷", "Scan Document (HD)", "Multi-page scan with filters & perspective crop") to { startDocumentScanner() },
-            Triple("🖼", "Passport Size Photo Maker", "3.5 × 4.5 cm A4 sheet (6, 8, or 12 copies + BG/Border/Name)") to { passportPhotoPicker.launch("image/*") },
-            Triple("📑", "Merge PDF", "Combine pages into a single shareable PDF") to { openProjectPickerForPdfAction("merge") },
-            Triple("🗜", "Compress PDF", "Reduce PDF size while keeping text readable") to { openProjectPickerForPdfAction("compress") },
-            Triple("✂️", "Split / Extract Pages", "Open any project to reorder, rotate, crop, or export") to {
-                activeTab = 1
-                updateBottomNavVisuals(dp)
-                renderActiveTab(dp)
-            },
-            Triple("🪪", "ID Card Maker", "Scan front & back IDs cleanly onto one sheet") to { startDocumentScanner() }
-        )
-
-        tools.forEach { (pair, action) ->
-            val (ico, title, desc) = pair
-            val card = MaterialCardView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(10) }
-                radius = 12f * resources.displayMetrics.density
-                cardElevation = 1.5f * resources.displayMetrics.density
-                setCardBackgroundColor(0xFFFFFFFF.toInt())
-                strokeColor = 0xFFE2E8F0.toInt()
-                strokeWidth = dp(1)
-                setOnClickListener { action() }
-            }
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-            }
-            val tvIcon = TextView(this).apply {
-                text = ico
-                textSize = 22f
-                layoutParams = LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
-            val col = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val tvTitle = TextView(this).apply {
-                text = title
-                textSize = 15.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(0xFF0F172A.toInt())
-            }
-            val tvDesc = TextView(this).apply {
-                text = desc
-                textSize = 12.5f
-                setTextColor(0xFF475569.toInt())
-                setPadding(0, dp(2), 0, 0)
-            }
-            col.addView(tvTitle)
-            col.addView(tvDesc)
-
-            val tvArrow = TextView(this).apply {
-                text = "›"
-                textSize = 22f
-                setTextColor(0xFFEA580C.toInt())
-                setTypeface(null, Typeface.BOLD)
-            }
-
-            row.addView(tvIcon)
-            row.addView(col)
-            row.addView(tvArrow)
-            card.addView(row)
-            contentContainer.addView(card)
-        }
-    }
-
-    private fun buildSettingsScreen(dp: (Int) -> Int) {
-        val header = TextView(this).apply {
-            text = "Settings & Storage Safety"
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFF14532D.toInt())
-            setPadding(0, dp(4), 0, dp(12))
-        }
-        contentContainer.addView(header)
-
-        val infoCard = MaterialCardView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(14) }
-            radius = 12f * resources.displayMetrics.density
-            cardElevation = 1.5f * resources.displayMetrics.density
-            setCardBackgroundColor(0xFFF8FAFC.toInt())
-            strokeColor = 0xFFE2E8F0.toInt()
-            strokeWidth = dp(1)
-        }
-        val infoCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-        }
-        val tvStatus = TextView(this).apply {
-            text = "100% Offline • Two-Slot WAL Crash Protection Active"
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFF14532D.toInt())
-        }
-        val tvDetails = TextView(this).apply {
-            text = "All documents and passport sheets are processed locally on device with SHA-256 verification and automatic crash recovery."
-            textSize = 13f
-            setTextColor(0xFF475569.toInt())
-            setPadding(0, dp(6), 0, 0)
-        }
-        infoCol.addView(tvStatus)
-        infoCol.addView(tvDetails)
-        infoCard.addView(infoCol)
-        contentContainer.addView(infoCard)
-
-        val btnVerifyWal = MaterialButton(this).apply {
-            text = "Run Crash-Recovery & Integrity Check"
-            textSize = 13.5f
-            isAllCaps = false
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFFFFFFFF.toInt())
-            setBackgroundColor(0xFFEA580C.toInt())
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(48)
-            )
-            setOnClickListener {
-                workerExecutor.execute {
-                    val projects = loadAllProjects()
-                    projects.forEach { proj ->
-                        ProjectStorageLockManager.recoverProjectIfIdle(proj.dir)
-                    }
-                    runOnUiThread {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "Checked ${projects.size} project(s) — WAL storage healthy!",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        renderActiveTab(dp)
-                    }
-                }
-            }
-        }
-        contentContainer.addView(btnVerifyWal)
-    }
-
-    private fun makeSectionHeader(title: String, dp: (Int) -> Int, onSeeAll: () -> Unit): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-
-            val tvLeft = TextView(this@MainActivity).apply {
-                text = title
-                textSize = 18f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(0xFF0F172A.toInt())
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-
-            val tvRight = TextView(this@MainActivity).apply {
-                text = "See all →"
-                textSize = 13.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(0xFF14532D.toInt())
-                setPadding(dp(8), dp(4), dp(2), dp(4))
-                setOnClickListener { onSeeAll() }
-            }
-
-            addView(tvLeft)
-            addView(tvRight)
-        }
-    }
-
-    private fun makeToolTile(
-        icon: String,
-        title: String,
-        iconAccentColor: Int,
-        dp: (Int) -> Int,
-        onClick: () -> Unit
-    ): MaterialCardView {
-        val density = resources.displayMetrics.density
-        return MaterialCardView(this).apply {
-            radius = 12f * density
-            cardElevation = 1.5f * density
-            setCardBackgroundColor(0xFFFFFFFF.toInt())
-            strokeColor = 0xFFE2E8F0.toInt()
-            strokeWidth = dp(1)
-            setOnClickListener { onClick() }
-
-            val row = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(8), dp(8), dp(8))
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-            }
-
-            val tvIco = TextView(this@MainActivity).apply {
-                text = icon
-                textSize = 20f
-                setTextColor(iconAccentColor)
-                layoutParams = LinearLayout.LayoutParams(dp(32), LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
-
-            val tvLbl = TextView(this@MainActivity).apply {
-                text = title
-                textSize = 13.5f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(0xFF0F172A.toInt())
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-
-            val tvChev = TextView(this@MainActivity).apply {
-                text = "›"
-                textSize = 18f
-                setTextColor(0xFF64748B.toInt())
-            }
-
-            row.addView(tvIco)
-            row.addView(tvLbl)
-            row.addView(tvChev)
-            addView(row)
-        }
-    }
-
-    private data class ProjectSummary(
-        val dir: File,
-        val pages: List<File>,
-        val lastModified: Long
-    )
-
-    private fun loadAllProjects(): List<ProjectSummary> {
-        val root = getProjectsRoot()
-        val dirs = root.listFiles { f -> f.isDirectory } ?: return emptyList()
-        return dirs.mapNotNull { d ->
-            ProjectStorageLockManager.recoverProjectIfIdle(d)
-            val pages = d.listFiles { f ->
-                f.isFile && ProjectStorageLockManager.isValidPageFileName(f.name)
-            }?.sortedBy { it.name } ?: emptyList()
-            if (pages.isEmpty()) null else ProjectSummary(d, pages, d.lastModified())
-        }.sortedByDescending { it.lastModified }
-    }
-
-    private fun makeProjectRowCard(proj: ProjectSummary, dp: (Int) -> Int): MaterialCardView {
-        val density = resources.displayMetrics.density
-        val dateText = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(proj.lastModified))
-        val pageLabel = if (proj.pages.size == 1) "1 Page" else "${proj.pages.size} Pages"
-
-        return MaterialCardView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-            radius = 12f * density
-            cardElevation = 1.5f * density
-            setCardBackgroundColor(0xFFFFFFFF.toInt())
-            strokeColor = 0xFFE2E8F0.toInt()
-            strokeWidth = dp(1)
-            setOnClickListener { openProjectViewer(proj.dir) }
-
-            val row = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(10), dp(8), dp(10))
-            }
-
-            val thumbBox = MaterialCardView(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(58), dp(58)).apply {
-                    marginEnd = dp(12)
-                }
-                radius = 8f * density
-                cardElevation = 0f
-                setCardBackgroundColor(0xFFF1F5F9.toInt())
-            }
-
-            val ivThumb = ImageView(this@MainActivity).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-                setImageBitmap(BitmapFactory.decodeFile(proj.pages.first().absolutePath, opts))
-            }
-            thumbBox.addView(ivThumb)
-
-            val infoCol = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-
-            val tvName = TextView(this@MainActivity).apply {
-                text = "${proj.dir.name}.pdf"
-                textSize = 15f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(0xFF0F172A.toInt())
-            }
-
-            val tvMeta = TextView(this@MainActivity).apply {
-                text = "📅 $dateText  •  $pageLabel"
-                textSize = 12f
-                setTextColor(0xFF475569.toInt())
-                setPadding(0, dp(4), 0, 0)
-            }
-
-            infoCol.addView(tvName)
-            infoCol.addView(tvMeta)
-
-            val btnMenu = MaterialButton(this@MainActivity).apply {
-                text = "⋮"
-                textSize = 18f
-                minWidth = dp(38)
-                minimumWidth = dp(38)
-                insetTop = 0
-                insetBottom = 0
-                setPadding(0, 0, 0, 0)
-                setTextColor(0xFF334155.toInt())
-                setBackgroundColor(0x00000000)
-                setOnClickListener { showProjectOptionsDialog(proj) }
-            }
-
-            row.addView(thumbBox)
-            row.addView(infoCol)
-            row.addView(btnMenu)
-            addView(row)
-        }
-    }
-
-    private fun showProjectOptionsDialog(proj: ProjectSummary) {
-        val options = arrayOf("Open Viewer", "Share PDF", "Rename Project", "Delete Project")
-        AlertDialog.Builder(this)
-            .setTitle(proj.dir.name)
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> openProjectViewer(proj.dir)
-                    1 -> exportProjectPdfAndShare(proj)
-                    2 -> promptRenameProject(proj)
-                    3 -> confirmDeleteProject(proj)
-                }
-            }
-            .show()
-    }
-
-    private fun promptRenameProject(proj: ProjectSummary) {
-        val input = EditText(this).apply {
-            setText(proj.dir.name)
-            isSingleLine = true
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Rename Document")
-            .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                val cleaned = input.text.toString()
-                    .replace("[^a-zA-Z0-9\\u0900-\\u097F_\\- ]".toRegex(), "")
-                    .replace("..", "")
-                    .trim()
-                    .take(50)
-                if (cleaned.isNotEmpty() && cleaned != proj.dir.name) {
-                    val dest = File(getProjectsRoot(), cleaned)
-                    if (!dest.exists() && proj.dir.renameTo(dest)) {
-                        ProjectStorageLockManager.syncDirectoryMandatory(getProjectsRoot())
-                        renderActiveTab { v -> (v * resources.displayMetrics.density).toInt() }
-                    } else {
-                        Toast.makeText(this, "Could not rename (name may exist)", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun confirmDeleteProject(proj: ProjectSummary) {
-        AlertDialog.Builder(this)
-            .setTitle("Delete '${proj.dir.name}'?")
-            .setMessage("All scanned pages in this project will be removed.")
-            .setPositiveButton("Delete") { _, _ ->
-                proj.dir.deleteRecursively()
-                renderActiveTab { v -> (v * resources.displayMetrics.density).toInt() }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun openProjectPickerForPdfAction(mode: String) {
-        val projects = loadAllProjects()
-        if (projects.isEmpty()) {
-            Toast.makeText(this, "Scan a document first!", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val names = projects.map { "${it.dir.name} (${it.pages.size}p)" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle(if (mode == "compress") "Select Document to Compress" else "Select Document to Export PDF")
-            .setItems(names) { _, idx ->
-                exportProjectPdfAndShare(projects[idx], compressMode = (mode == "compress"))
-            }
-            .show()
-    }
-
-    private fun exportProjectPdfAndShare(proj: ProjectSummary, compressMode: Boolean = false) {
-        Toast.makeText(this, "Preparing PDF...", Toast.LENGTH_SHORT).show()
-        workerExecutor.execute {
-            try {
-                val maxDimLimit = if (compressMode) 1350 else 2400
-                val outPdf = File(cacheDir, "${proj.dir.name}.pdf")
-                val pdfDoc = PdfDocument()
-
-                proj.pages.forEachIndexed { idx, imgFile ->
-                    val raw = BitmapFactory.decodeFile(imgFile.absolutePath) ?: return@forEachIndexed
-                    val big = max(raw.width, raw.height).coerceAtLeast(1)
-                    val scale = min(1f, maxDimLimit.toFloat() / big.toFloat())
-                    val w = (raw.width * scale).toInt().coerceAtLeast(200)
-                    val h = (raw.height * scale).toInt().coerceAtLeast(200)
-                    val scaled = if (scale < 0.99f) Bitmap.createScaledBitmap(raw, w, h, true) else raw
-
-                    val info = PdfDocument.PageInfo.Builder(scaled.width, scaled.height, idx + 1).create()
-                    val page = pdfDoc.startPage(info)
-                    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                    page.canvas.drawBitmap(scaled, 0f, 0f, paint)
-                    pdfDoc.finishPage(page)
-
-                    if (scaled !== raw) scaled.recycle()
-                    raw.recycle()
-                }
-
-                FileOutputStream(outPdf).use { fos ->
-                    pdfDoc.writeTo(fos)
-                    fos.flush()
-                }
-                pdfDoc.close()
-
-                val kb = (outPdf.length() / 1024L).coerceAtLeast(1L)
-                runOnUiThread {
-                    Toast.makeText(this@MainActivity, "PDF Ready ($kb KB)", Toast.LENGTH_SHORT).show()
-                    val uri = FileProvider.getUriForFile(this@MainActivity, "${packageName}.fileprovider", outPdf)
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/pdf"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    startActivity(Intent.createChooser(intent, "Share PDF ($kb KB)"))
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    Toast.makeText(this@MainActivity, "PDF error: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
-    private fun openPassportSheetConfigurator(photoUri: Uri) {
-        val density = resources.displayMetrics.density
-        val dp = { v: Int -> (v * density).toInt() }
-
-        val copiesOptions = arrayOf("6 Copies (3×2)", "8 Copies (4×2)", "12 Copies (4×3)")
-        val bgOptions = arrayOf("White", "Sky Blue", "Royal Blue")
-        val borderOptions = arrayOf("Border: On", "Border: Off")
-
-        var selectedCopiesCount = 6
-        var selectedBgMode = 0
-        var showBorder = true
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(8))
-        }
-
-        val spCopies = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, copiesOptions)
-            setSelection(0)
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    selectedCopiesCount = when (position) {
-                        1 -> 8
-                        2 -> 12
-                        else -> 6
-                    }
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-
-        val spBg = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, bgOptions)
-            setSelection(0)
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    selectedBgMode = position
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-
-        val spBorder = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, borderOptions)
-            setSelection(0)
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    showBorder = (position == 0)
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-
-        val etLabel = EditText(this).apply {
-            hint = "Optional Name / Date (e.g. VICKY TIWARI)"
-            isSingleLine = true
-            textSize = 14f
-        }
-
-        container.addView(TextView(this).apply {
-            text = "Copies per A4 Sheet"
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFF14532D.toInt())
-        })
-        container.addView(spCopies)
-
-        container.addView(TextView(this).apply {
-            text = "Background Tone"
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFF14532D.toInt())
-            setPadding(0, dp(10), 0, 0)
-        })
-        container.addView(spBg)
-
-        container.addView(TextView(this).apply {
-            text = "Print Border"
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFF14532D.toInt())
-            setPadding(0, dp(10), 0, 0)
-        })
-        container.addView(spBorder)
-
-        container.addView(TextView(this).apply {
-            text = "Name / Date Print Label"
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(0xFF14532D.toInt())
-            setPadding(0, dp(10), 0, 0)
-        })
-        container.addView(etLabel)
-
-        AlertDialog.Builder(this)
-            .setTitle("Passport Photo (3.5 × 4.5 cm)")
-            .setView(container)
-            .setPositiveButton("Generate A4 Sheet") { _, _ ->
-                generatePassportA4Sheet(
-                    photoUri = photoUri,
-                    copyCount = selectedCopiesCount,
-                    bgMode = selectedBgMode,
-                    showBorder = showBorder,
-                    printLabel = etLabel.text.toString().trim()
-                )
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun generatePassportA4Sheet(
-        photoUri: Uri,
-        copyCount: Int,
-        bgMode: Int = 0,
-        showBorder: Boolean = true,
-        printLabel: String = ""
-    ) {
-        Toast.makeText(
-            this,
-            "Creating $copyCount Passport Photos (3.5×4.5 cm)...",
-            Toast.LENGTH_SHORT
-        ).show()
-
-        workerExecutor.execute {
-            try {
-                val srcBmp = contentResolver.openInputStream(photoUri)?.use { BitmapFactory.decodeStream(it) }
-                    ?: throw IllegalStateException("Could not open selected image")
-
-                val a4W = 2480
-                val a4H = 3508
-                val sheetBmp = Bitmap.createBitmap(a4W, a4H, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(sheetBmp)
-                canvas.drawColor(Color.WHITE)
-
-                val cols = if (copyCount == 6) 3 else 4
-                val rows = (copyCount + cols - 1) / cols
-                val marginX = 140f
-                val marginY = 180f
-                val gap = 48f
-
-                val maxTileW = (a4W - 2f * marginX - (cols - 1) * gap) / cols
-                val maxTileH = (a4H - 2f * marginY - (rows - 1) * gap) / rows
-                val aspectRatio = 3.5f / 4.5f
-
-                var photoW = maxTileW
-                var photoH = photoW / aspectRatio
-                if (photoH > maxTileH) {
-                    photoH = maxTileH
-                    photoW = photoH * aspectRatio
-                }
-
-                val bgColor = when (bgMode) {
-                    1 -> 0xFFBAE6FD.toInt() // Sky Blue
-                    2 -> 0xFF1D4ED8.toInt() // Royal Blue
-                    else -> Color.WHITE
-                }
-
-                val srcAspect = srcBmp.width.toFloat() / srcBmp.height.toFloat().coerceAtLeast(1f)
-                val cropRect = if (srcAspect > aspectRatio) {
-                    val targetW = (srcBmp.height * aspectRatio).toInt()
-                    val left = ((srcBmp.width - targetW) / 2).coerceAtLeast(0)
-                    Rect(left, 0, left + targetW, srcBmp.height)
-                } else {
-                    val targetH = (srcBmp.width / aspectRatio).toInt()
-                    val top = ((srcBmp.height - targetH) / 4).coerceAtLeast(0)
-                    Rect(0, top, srcBmp.width, top + targetH)
-                }
-
-                val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = bgColor
-                    style = Paint.Style.FILL
-                }
-                val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = 0xFF94A3B8.toInt()
-                    style = Paint.Style.STROKE
-                    strokeWidth = 3f
-                }
-                val stripBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE
-                    style = Paint.Style.FILL
-                }
-                val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.BLACK
-                    textAlign = Paint.Align.CENTER
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    textSize = (photoW * 0.072f).coerceIn(18f, 34f)
-                }
-
-                var placed = 0
-                for (r in 0 until rows) {
-                    for (c in 0 until cols) {
-                        if (placed >= copyCount) break
-                        val left = marginX + c * (photoW + gap)
-                        val top = marginY + r * (photoH + gap)
-                        val dstRect = RectF(left, top, left + photoW, top + photoH)
-
-                        canvas.drawRect(dstRect, bgPaint)
-                        canvas.drawBitmap(srcBmp, cropRect, dstRect, drawPaint)
-
-                        if (printLabel.isNotEmpty()) {
-                            val stripH = (photoH * 0.13f).coerceIn(32f, 68f)
-                            val stripRect = RectF(left, dstRect.bottom - stripH, dstRect.right, dstRect.bottom)
-                            canvas.drawRect(stripRect, stripBgPaint)
-                            val textY = stripRect.centerY() - ((labelPaint.descent() + labelPaint.ascent()) / 2f)
-                            canvas.drawText(printLabel, stripRect.centerX(), textY, labelPaint)
-                        }
-
-                        if (showBorder) {
-                            canvas.drawRect(dstRect, borderPaint)
-                        }
-                        placed++
-                    }
-                }
-                srcBmp.recycle()
-
-                val fileName = "DocMitra_Passport_${copyCount}x_${System.currentTimeMillis()}.jpg"
-                var savedUri: Uri? = null
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DocMitra")
-                    }
-                    savedUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    savedUri?.let { u ->
-                        contentResolver.openOutputStream(u)?.use { out ->
-                            sheetBmp.compress(Bitmap.CompressFormat.JPEG, 98, out)
-                            out.flush()
-                        }
-                    }
-                } else {
-                    val outDir = File(
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                        "DocMitra"
-                    )
-                    if (!outDir.exists()) outDir.mkdirs()
-                    val outFile = File(outDir, fileName)
-                    FileOutputStream(outFile).use { out ->
-                        sheetBmp.compress(Bitmap.CompressFormat.JPEG, 98, out)
-                        out.flush()
-                    }
-                    savedUri = FileProvider.getUriForFile(
-                        this@MainActivity,
-                        "${packageName}.fileprovider",
-                        outFile
-                    )
-                }
-                sheetBmp.recycle()
-
-                runOnUiThread {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Saved $copyCount Passport Photos (A4) to Gallery!",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    savedUri?.let { u ->
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "image/jpeg"
-                            putExtra(Intent.EXTRA_STREAM, u)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        startActivity(Intent.createChooser(shareIntent, "Share Passport A4 Sheet"))
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Passport sheet error: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
-    }
-
-    private fun makeEmptyStateCard(message: String, dp: (Int) -> Int): MaterialCardView {
-        return MaterialCardView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            radius = 12f * resources.displayMetrics.density
-            cardElevation = 0f
-            setCardBackgroundColor(0xFFF8FAFC.toInt())
-            strokeColor = 0xFFE2E8F0.toInt()
-            strokeWidth = dp(1)
-
-            val tv = TextView(this@MainActivity).apply {
-                text = message
-                textSize = 13.5f
-                setTextColor(0xFF475569.toInt())
-                setPadding(dp(16), dp(18), dp(16), dp(18))
-            }
-            addView(tv)
-        }
-    }
-
-    private fun startDocumentScanner() {
-        val options = GmsDocumentScannerOptions.Builder()
-            .setGalleryImportAllowed(true)
-            .setPageLimit(25)
+    private fun startMlScanner() {
+        val opts = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true).setPageLimit(25)
             .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-            .build()
-
-        GmsDocumentScanning.getClient(options).getStartScanIntent(this)
-            .addOnSuccessListener { intentSender ->
-                docScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            }
-            .addOnFailureListener { e ->
-                Toast.makeText(this, "Scanner unavailable: ${e.message}", Toast.LENGTH_SHORT).show()
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
+        GmsDocumentScanning.getClient(opts).getStartScanIntent(this)
+            .addOnSuccessListener { mlScanner.launch(IntentSenderRequest.Builder(it).build()) }
+            .addOnFailureListener {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openDirectCam()
+                else camPerm.launch(Manifest.permission.CAMERA)
             }
     }
 
-    private fun openProjectViewer(projectDir: File) {
-        val intent = Intent(this, DocumentViewerActivity::class.java).apply {
-            putExtra("PROJECT_DIR_PATH", projectDir.absolutePath)
+    private fun copyToCache(src: Uri, name: String): Uri? = try {
+        val out = File(cacheDir, name)
+        contentResolver.openInputStream(src)?.use { i -> FileOutputStream(out).use { o -> i.copyTo(o) } }
+        if (out.exists() && out.length() > 0) FileProvider.getUriForFile(this, "${packageName}.fileprovider", out) else null
+    } catch (_: Exception) { null }
+
+    private fun openStudio(uris: ArrayList<String>) {
+        playClick()
+        startActivity(Intent(this, ScanPreviewActivity::class.java).apply {
+            putStringArrayListExtra("SCAN_URIS", uris)
+            putExtra("TARGET_PROJECT_DIR", targetFolder)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+        targetFolder = null
+    }
+
+    private fun projectsRoot() = File(filesDir, "DocMitra/Projects").apply { if (!exists()) mkdirs() }
+
+    private fun cleanOldCache() {
+        try {
+            val cut = System.currentTimeMillis() - 1800000L
+            cacheDir.listFiles()?.forEach { if (it.isFile && (it.extension.equals("pdf", true) || it.extension.equals("jpg", true)) && it.lastModified() < cut) it.delete() }
+        } catch (_: Exception) {}
+    }
+
+    private fun migrateLegacy() {
+        val root = projectsRoot()
+        for (dir in listOf(File(filesDir, "DocMitra"), File(getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "DocMitra"))) {
+            if (!dir.exists() || !dir.isDirectory) continue
+            dir.listFiles()?.forEach { f ->
+                if (!f.isFile) return@forEach
+                try {
+                    val pDir = File(root, f.nameWithoutExtension.replace("[^a-zA-Z0-9\\u0900-\\u097F_\\- ]".toRegex(), "").trim().ifEmpty { "Doc" }).apply { mkdirs() }
+                    if (f.extension.equals("pdf", true)) {
+                        val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY); val r = PdfRenderer(pfd)
+                        for (i in 0 until r.pageCount) {
+                            val pg = r.openPage(i); val b = Bitmap.createBitmap(pg.width, pg.height, Bitmap.Config.ARGB_8888).apply { eraseColor(-1) }
+                            pg.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); pg.close()
+                            FileOutputStream(File(pDir, String.format(Locale.US, "page_%04d.jpg", i + 1))).use { b.compress(Bitmap.CompressFormat.JPEG, 96, it) }; b.recycle()
+                        }
+                        r.close(); pfd.close(); f.delete()
+                    } else if (f.extension.equals("jpg", true)) {
+                        val dst = File(pDir, "page_0001.jpg"); if (!dst.exists()) f.copyTo(dst); f.delete()
+                    }
+                } catch (_: Exception) {}
+            }
         }
-        startActivity(intent)
     }
 
-    private fun getProjectsRoot(): File {
-        val dir = File(filesDir, "DocMitra/Projects")
-        if (!dir.exists()) dir.mkdirs()
-        return dir
+    private fun switchTab(docs: Boolean) {
+        viewDocsTab.visibility = if (docs) View.VISIBLE else View.GONE
+        viewToolsTab.visibility = if (docs) View.GONE else View.VISIBLE
+        ivTabDocs.setColorFilter(if (docs) 0xFF14532D.toInt() else 0xFF64748B.toInt())
+        tvTabDocs.setTextColor(if (docs) 0xFF14532D.toInt() else 0xFF64748B.toInt())
+        ivTabTools.setColorFilter(if (docs) 0xFF64748B.toInt() else 0xFF14532D.toInt())
+        tvTabTools.setTextColor(if (docs) 0xFF64748B.toInt() else 0xFF14532D.toInt())
+    }
+
+    private fun loadDocs() {
+        recentDocsContainer.removeAllViews()
+        val raw = projectsRoot().listFiles { f -> f.isDirectory && (f.listFiles { x -> x.isFile && x.extension.equals("jpg", true) }?.isNotEmpty() == true) }?.toList() ?: emptyList()
+        val sorted = if (sortByName) raw.sortedBy { it.name.lowercase(Locale.getDefault()) } else raw.sortedByDescending { it.lastModified() }
+        val list = if (searchQuery.isEmpty()) sorted else sorted.filter { it.name.contains(searchQuery, true) }
+
+        tvAllDocsCount.text = if (isHindi) "सभी फाइलें (${list.size})" else "All docs (${list.size})"
+        if (list.isEmpty()) {
+            recentDocsContainer.addView(TextView(this).apply {
+                text = if (isHindi) "नीचे ऑरेंज कैमरा बटन दबाएं या ऊपर '🖼 Import' से फोटो चुनें।" else "Tap the orange Camera button below or '🖼 Import' above to scan HD."
+                setTextColor(0xFF64748B.toInt()); textSize = 14f; gravity = Gravity.CENTER; setPadding(24, 60, 24, 24)
+            })
+            return
+        }
+
+        val d = resources.displayMetrics.density
+        for (dir in list) {
+            val pages = dir.listFiles { f -> f.isFile && f.extension.equals("jpg", true) }?.sortedBy { it.name } ?: continue
+            val card = MaterialCardView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (10 * d).toInt() }
+                radius = 12f * d; cardElevation = 1f * d; setCardBackgroundColor(-1); strokeColor = 0xFFE2E8F0.toInt(); strokeWidth = d.toInt()
+            }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding((10 * d).toInt(), (10 * d).toInt(), (6 * d).toInt(), (10 * d).toInt()) }
+            val iv = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams((50 * d).toInt(), (62 * d).toInt()); scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(BitmapFactory.decodeFile(pages.first().absolutePath, BitmapFactory.Options().apply { inSampleSize = 4 }))
+            }
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (10 * d).toInt() } }
+            col.addView(TextView(this).apply { text = dir.name; setTextColor(0xFF0F172A.toInt()); textSize = 15f; maxLines = 1; setTypeface(null, Typeface.BOLD) })
+            val dt = SimpleDateFormat("dd/MM/yy HH:mm", Locale.getDefault()).format(Date(dir.lastModified()))
+            col.addView(TextView(this).apply { text = "$dt • ${pages.size} Page(s) • HD"; setTextColor(0xFF14532D.toInt()); textSize = 11f })
+
+            val sBtn = MaterialButton(this).apply {
+                text = "Share"; textSize = 11f; isAllCaps = false; minWidth = 0; insetTop = 0; insetBottom = 0
+                setPadding((10 * d).toInt(), 0, (10 * d).toInt(), 0); setBackgroundColor(0xFFF0FDF4.toInt()); setTextColor(0xFF14532D.toInt())
+                setOnClickListener { sharePdfAsync(dir, pages) }
+            }
+            val mBtn = MaterialButton(this).apply {
+                text = "⋮"; textSize = 18f; minWidth = 0; insetTop = 0; insetBottom = 0; setPadding((8 * d).toInt(), 0, (8 * d).toInt(), 0)
+                setBackgroundColor(0); setTextColor(0xFF475569.toInt()); setOnClickListener { showDocMenu(dir, pages) }
+            }
+            row.addView(iv); row.addView(col); row.addView(sBtn); row.addView(mBtn); card.addView(row)
+            card.setOnClickListener { startActivity(Intent(this, DocumentViewerActivity::class.java).apply { putExtra("PROJECT_DIR_PATH", dir.absolutePath) }) }
+            recentDocsContainer.addView(card)
+        }
+    }
+
+    private fun showDocMenu(dir: File, pages: List<File>) {
+        AlertDialog.Builder(this).setTitle(dir.name).setItems(arrayOf("Open & Edit", "+ Add Pages", "Rename", "Share PDF", "Delete")) { _, w ->
+            when (w) {
+                0 -> startActivity(Intent(this, DocumentViewerActivity::class.java).apply { putExtra("PROJECT_DIR_PATH", dir.absolutePath) })
+                1 -> { targetFolder = dir.absolutePath; playClick(); startMlScanner() }
+                2 -> {
+                    val et = EditText(this).apply { setText(dir.name) }
+                    AlertDialog.Builder(this).setTitle("Rename").setView(et).setPositiveButton("Save") { _, _ ->
+                        val nn = et.text.toString().replace("[^a-zA-Z0-9\\u0900-\\u097F_\\- ]".toRegex(), "").replace("..", "").trim().take(50)
+                        if (nn.isNotEmpty()) { dir.renameTo(File(projectsRoot(), nn)); loadDocs() }
+                    }.setNegativeButton("Cancel", null).show()
+                }
+                3 -> sharePdfAsync(dir, pages)
+                4 -> { dir.deleteRecursively(); loadDocs() }
+            }
+        }.show()
+    }
+
+    private fun sharePdfAsync(dir: File, pages: List<File>) {
+        if (isBusy) return; isBusy = true
+        Toast.makeText(this, "Building HD PDF...", Toast.LENGTH_SHORT).show()
+        bgExec.execute {
+            try {
+                val pdf = File(cacheDir, "${dir.name}.pdf"); val doc = PdfDocument()
+                pages.forEachIndexed { i, f ->
+                    BitmapFactory.decodeFile(f.absolutePath)?.let { b ->
+                        val p = doc.startPage(PdfDocument.PageInfo.Builder(b.width, b.height, i + 1).create())
+                        p.canvas.drawBitmap(b, 0f, 0f, null); doc.finishPage(p); b.recycle()
+                    }
+                }
+                FileOutputStream(pdf).use { doc.writeTo(it) }; doc.close()
+                runOnUiThread {
+                    isBusy = false
+                    if (!isFinishing && !isDestroyed) {
+                        val u = FileProvider.getUriForFile(this, "${packageName}.fileprovider", pdf)
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "application/pdf"; putExtra(Intent.EXTRA_STREAM, u); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }, "Share PDF"))
+                    }
+                }
+            } catch (e: Exception) { runOnUiThread { isBusy = false; Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show() } }
+        }
+    }
+
+    private fun setupCards() {
+        findViewById<MaterialCardView>(R.id.cardPhotoCompress).setOnClickListener { startActivity(Intent(this, PhotoStudioActivity::class.java).apply { putExtra("MODE", "COMPRESS") }) }
+        findViewById<MaterialCardView>(R.id.cardExamPhoto).setOnClickListener { startActivity(Intent(this, PhotoStudioActivity::class.java).apply { putExtra("MODE", "STAMP_SIGN") }) }
+        findViewById<MaterialCardView>(R.id.cardImgToPdf).setOnClickListener { startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "IMG_TO_PDF") }) }
+        findViewById<MaterialCardView>(R.id.cardIdMerger).setOnClickListener { startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "ID_MERGE") }) }
+        findViewById<MaterialCardView>(R.id.cardPdfTools).setOnClickListener { startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "PDF_TOOLS") }) }
+        findViewById<MaterialCardView>(R.id.cardIdVault).setOnClickListener { startActivity(Intent(this, VaultActivity::class.java)) }
+    }
+
+    private fun updateLang() {
+        tvTabDocs.text = if (isHindi) "फाइलें" else "Docs"
+        tvTabTools.text = if (isHindi) "टूल्स" else "Tools"
+        findViewById<TextView>(R.id.tvToolsHeading).text = if (isHindi) "सभी डॉक्यूमेंट और PDF टूल्स" else "ALL DOCUMENT & PDF TOOLS"
+        findViewById<TextView>(R.id.tvTool1).text = if (isHindi) "फोटो साइज कम\nकरें (KB)" else "Photo & Image\nCompress (KB)"
+        findViewById<TextView>(R.id.tvTool2).text = if (isHindi) "मोहर व हस्ताक्षर\n(Stamp & Sign)" else "Signature &\nCustom Stamp"
+        findViewById<TextView>(R.id.tvTool3).text = if (isHindi) "फोटो से PDF\nबनाएं" else "Image to PDF\nMaker"
+        findViewById<TextView>(R.id.tvTool4).text = if (isHindi) "आधार/ID दोनों\nसाइड एक पेज पर" else "ID Card Front\n& Back Merger"
+        findViewById<TextView>(R.id.tvTool5).text = if (isHindi) "PDF कंप्रेस,\nमर्ज व लॉक" else "PDF Compress,\nMerge & Lock"
+        findViewById<TextView>(R.id.tvTool6).text = if (isHindi) "मेरा ID वॉल्ट\n(फिंगरप्रिंट)" else "My ID Vault\n(Fingerprint)"
+        loadDocs()
     }
 }
