@@ -614,7 +614,6 @@ class ScanPreviewActivity : AppCompatActivity() {
         }
     }
 
-    // Fast 3x3 Unsharp-Mask Text Sharpening Filter so small print becomes crisp & readable
     private fun sharpenDocumentText(src: Bitmap): Bitmap {
         val w = src.width
         val h = src.height
@@ -787,32 +786,32 @@ class ScanPreviewActivity : AppCompatActivity() {
         var baseBrightness = 0f
 
         when (mode) {
-            0 -> { // Doc Sharp HD (Default crisp text + white paper)
+            0 -> {
                 cm.setSaturation(1.15f)
                 baseContrast = 1.44f
                 baseBrightness = 22f
             }
-            1 -> { // No shadow
+            1 -> {
                 cm.setSaturation(1.1f)
                 baseContrast = 1.52f
                 baseBrightness = 34f
             }
-            2 -> { // Original
+            2 -> {
                 cm.setSaturation(1.0f)
                 baseContrast = 1.0f
                 baseBrightness = 0f
             }
-            3 -> { // Magic Color
+            3 -> {
                 cm.setSaturation(1.32f)
                 baseContrast = 1.38f
                 baseBrightness = 14f
             }
-            4 -> { // Doc Clear (High-contrast B&W print)
+            4 -> {
                 cm.setSaturation(0.15f)
                 baseContrast = 1.72f
                 baseBrightness = 24f
             }
-            5 -> { // Grayscale
+            5 -> {
                 cm.setSaturation(0f)
                 baseContrast = 1.78f
                 baseBrightness = 18f
@@ -1205,7 +1204,6 @@ class ScanPreviewActivity : AppCompatActivity() {
                     nextNum++
                     pageFile = File(projectDir, String.format(Locale.US, "page_%04d.jpg", nextNum))
                 }
-                // 98% Ultra-HD JPEG Quality so saved letters are razor sharp
                 FileOutputStream(pageFile).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 98, out) }
                 nextNum++
             }
