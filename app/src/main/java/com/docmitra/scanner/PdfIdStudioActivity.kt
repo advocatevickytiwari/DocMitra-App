@@ -512,7 +512,7 @@ class PdfIdStudioActivity : AppCompatActivity() {
             chosenPages.forEachIndexed { idx, pageOneBased ->
                 val pg = renderer.openPage(pageOneBased - 1)
                 val w = (pg.width * 2).coerceAtMost(2200)
-                val h = (pg.height * 2).coerceAtMost(3000)
+                val h = ((pg.height.toFloat() / pg.width) * w).toInt().coerceAtMost(3000)
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
                 pg.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 pg.close()
