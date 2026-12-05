@@ -129,7 +129,7 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) {}
         })
 
-        setupCards(); switchTab(true)
+        setupCards(); updateLang(); switchTab(true)
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); switchTab(true); loadDocs() }
@@ -304,22 +304,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupCards() {
-        findViewById<MaterialCardView>(R.id.cardPhotoCompress).setOnClickListener { startActivity(Intent(this, PhotoStudioActivity::class.java).apply { putExtra("MODE", "COMPRESS") }) }
-        findViewById<MaterialCardView>(R.id.cardExamPhoto).setOnClickListener { startActivity(Intent(this, PhotoStudioActivity::class.java).apply { putExtra("MODE", "STAMP_SIGN") }) }
-        findViewById<MaterialCardView>(R.id.cardImgToPdf).setOnClickListener { startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "IMG_TO_PDF") }) }
-        findViewById<MaterialCardView>(R.id.cardIdMerger).setOnClickListener { startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "ID_MERGE") }) }
-        findViewById<MaterialCardView>(R.id.cardPdfTools).setOnClickListener { startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "PDF_TOOLS") }) }
-        findViewById<MaterialCardView>(R.id.cardIdVault).setOnClickListener { startActivity(Intent(this, VaultActivity::class.java)) }
+        findViewById<MaterialCardView>(R.id.cardPhotoCompress).setOnClickListener {
+            startActivity(Intent(this, PhotoStudioActivity::class.java).apply { putExtra("MODE", "COMPRESS") })
+        }
+        findViewById<MaterialCardView>(R.id.cardExamPhoto).setOnClickListener {
+            startActivity(Intent(this, PhotoStudioActivity::class.java).apply { putExtra("MODE", "EXAM_PHOTO") })
+        }
+        findViewById<MaterialCardView>(R.id.cardImgToPdf).setOnClickListener {
+            startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "IMG_TO_PDF") })
+        }
+        findViewById<MaterialCardView>(R.id.cardIdMerger).setOnClickListener {
+            startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "ID_MERGE") })
+        }
+        findViewById<MaterialCardView>(R.id.cardPdfTools).setOnClickListener {
+            startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "PDF_TOOLS") })
+        }
+        findViewById<MaterialCardView>(R.id.cardIdVault).setOnClickListener {
+            startActivity(Intent(this, VaultActivity::class.java))
+        }
     }
 
     private fun updateLang() {
         tvTabDocs.text = if (isHindi) "फाइलें" else "Docs"
         tvTabTools.text = if (isHindi) "टूल्स" else "Tools"
         findViewById<TextView>(R.id.tvToolsHeading).text = if (isHindi) "सभी डॉक्यूमेंट और PDF टूल्स" else "ALL DOCUMENT & PDF TOOLS"
-        findViewById<TextView>(R.id.tvTool1).text = if (isHindi) "फोटो साइज कम\nकरें (KB)" else "Photo & Image\nCompress (KB)"
-        findViewById<TextView>(R.id.tvTool2).text = if (isHindi) "मोहर व हस्ताक्षर\n(Stamp & Sign)" else "Signature &\nCustom Stamp"
+        findViewById<TextView>(R.id.tvTool1).text = if (isHindi) "फोटो साइज कम\nकरें (KB/MB)" else "Photo & Image\nCompress (KB/MB)"
+        findViewById<TextView>(R.id.tvTool2).text = if (isHindi) "एग्जाम फोटो\nनाम / DOB" else "Exam Photo\nName / DOB"
         findViewById<TextView>(R.id.tvTool3).text = if (isHindi) "फोटो से PDF\nबनाएं" else "Image to PDF\nMaker"
-        findViewById<TextView>(R.id.tvTool4).text = if (isHindi) "आधार/ID दोनों\nसाइड एक पेज पर" else "ID Card Front\n& Back Merger"
+        findViewById<TextView>(R.id.tvTool4).text = if (isHindi) "ID कार्ड फ्रंट\nव बैक मर्जर" else "ID Card Front\n& Back Merger"
         findViewById<TextView>(R.id.tvTool5).text = if (isHindi) "PDF कंप्रेस,\nमर्ज व लॉक" else "PDF Compress,\nMerge & Lock"
         findViewById<TextView>(R.id.tvTool6).text = if (isHindi) "मेरा ID वॉल्ट\n(फिंगरप्रिंट)" else "My ID Vault\n(Fingerprint)"
         loadDocs()
