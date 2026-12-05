@@ -1,7 +1,6 @@
 package com.docmitra.scanner
 
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.net.Uri
@@ -60,7 +59,6 @@ class VaultActivity : AppCompatActivity() {
             setBackgroundColor(0xFF0F172A.toInt())
         }
 
-        // Hardware-level Safe Area Insets
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
             val insets = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -108,7 +106,7 @@ class VaultActivity : AppCompatActivity() {
         }
 
         tvVaultStatus = TextView(this).apply {
-            text = "Screenshot Blocked • Offline Encrypted Storage"
+            text = "Screenshot Blocked • Biometric Protected Private Vault"
             textSize = 12f
             setTextColor(0xFF4ADE80.toInt())
             setTypeface(null, Typeface.BOLD)
@@ -208,7 +206,7 @@ class VaultActivity : AppCompatActivity() {
                     val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
                     val outFile = File(getPrivateVaultDir(), "Vault_ID_$stamp.jpg")
                     FileOutputStream(outFile).use { out ->
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 94, out)
+                        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 94, out)
                     }
                     bmp.recycle()
                     Toast.makeText(this, "Saved securely in Private Vault!", Toast.LENGTH_SHORT).show()
@@ -218,6 +216,19 @@ class VaultActivity : AppCompatActivity() {
         } catch (e: Exception) {
             Toast.makeText(this, "Vault save error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun confirmAndDeleteVaultFile(file: File) {
+        AlertDialog.Builder(this)
+            .setTitle("Delete Document?")
+            .setMessage("Remove '${file.nameWithoutExtension}' from Private Vault?")
+            .setPositiveButton("Delete") { _, _ ->
+                if (file.delete()) {
+                    refreshVaultItems()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun refreshVaultItems() {
@@ -230,7 +241,7 @@ class VaultActivity : AppCompatActivity() {
 
         if (files.isEmpty()) {
             val emptyTv = TextView(this).apply {
-                text = "Your Vault is empty. Tap '+ Add ID' above to store Aadhaar, PAN, or Bar Council ID safely."
+                text = "Your Vault is empty. Tap '+ Add ID' above to store documents safely."
                 setTextColor(0xFF94A3B8.toInt())
                 textSize = 13.5f
                 setPadding(12, 32, 12, 12)
@@ -297,10 +308,7 @@ class VaultActivity : AppCompatActivity() {
                 minWidth = 0
                 setTextColor(0xFFFCA5A5.toInt())
                 setBackgroundColor(0x00000000)
-                setOnClickListener {
-                    file.delete()
-                    refreshVaultItems()
-                }
+                setOnClickListener { confirmAndDeleteVaultFile(file) }
             }
 
             row.addView(iv)
