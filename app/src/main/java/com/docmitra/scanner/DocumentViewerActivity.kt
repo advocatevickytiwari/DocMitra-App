@@ -487,7 +487,6 @@ class DocumentViewerActivity : AppCompatActivity() {
                 setOnClickListener { openFullScreenPinchZoom(pageFile, index + 1) }
             }
 
-            // Full-Resolution Decode (No downsampling blur in viewer)
             val fullOpts = BitmapFactory.Options().apply {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
                 inPreferQualityOverSpeed = true
@@ -514,11 +513,11 @@ class DocumentViewerActivity : AppCompatActivity() {
     private fun openFullScreenPinchZoom(pageFile: File, pageNum: Int) {
         val fullBmp = BitmapFactory.decodeFile(pageFile.absolutePath) ?: return
         val zoomView = PinchZoomImageView(this).apply {
-            setImageBitmap(fullBmp)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 (480 * resources.displayMetrics.density).toInt()
             )
+            setImageBitmap(fullBmp)
         }
 
         AlertDialog.Builder(this)
@@ -534,8 +533,6 @@ class DocumentViewerActivity : AppCompatActivity() {
             val tempCopy = File(cacheDir, "stamp_edit_${System.currentTimeMillis()}.jpg")
             pageFile.copyTo(tempCopy, overwrite = true)
             val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", tempCopy)
-            pageFile.delete()
-            normalizePageFileNames()
             val intent = Intent(this, ScanPreviewActivity::class.java).apply {
                 putStringArrayListExtra("SCAN_URIS", arrayListOf(uri.toString()))
                 putExtra("TARGET_PROJECT_DIR", projectDir.absolutePath)
@@ -648,8 +645,8 @@ class DocumentViewerActivity : AppCompatActivity() {
                     val pageW: Int
                     val pageH: Int
                     when (pageSizeMode) {
-                        1 -> { pageW = 1654; pageH = 2339 } // High-DPI A4
-                        2 -> { pageW = 1654; pageH = 2720 } // High-DPI Legal
+                        1 -> { pageW = 1654; pageH = 2339 }
+                        2 -> { pageW = 1654; pageH = 2720 }
                         else -> { pageW = compressedBmp.width; pageH = compressedBmp.height }
                     }
 
@@ -780,17 +777,27 @@ class DocumentViewerActivity : AppCompatActivity() {
             scaleType = ScaleType.MATRIX
         }
 
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            super.onSizeChanged(w, h, oldw, oldh)
+        override fun setImageBitmap(bm: Bitmap?) {
+            super.setImageBitmap(bm)
+            resetFitMatrix()
+        }
+
+        private fun resetFitMatrix() {
             val d = drawable ?: return
-            if (d.intrinsicWidth <= 0 || d.intrinsicHeight <= 0) return
-            val scale = min(w.toFloat() / d.intrinsicWidth.toFloat(), h.toFloat() / d.intrinsicHeight.toFloat())
-            val dx = (w - d.intrinsicWidth * scale) / 2f
-            val dy = (h - d.intrinsicHeight * scale) / 2f
+            if (width <= 0 || height <= 0 || d.intrinsicWidth <= 0 || d.intrinsicHeight <= 0) return
+            currentScale = 1f
+            val scale = min(width.toFloat() / d.intrinsicWidth.toFloat(), height.toFloat() / d.intrinsicHeight.toFloat())
+            val dx = (width - d.intrinsicWidth * scale) / 2f
+            val dy = (height - d.intrinsicHeight * scale) / 2f
             matrixZoom.reset()
             matrixZoom.postScale(scale, scale)
             matrixZoom.postTranslate(dx, dy)
             imageMatrix = matrixZoom
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            resetFitMatrix()
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
