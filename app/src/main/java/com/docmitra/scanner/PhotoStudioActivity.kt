@@ -133,7 +133,7 @@ class PhotoStudioActivity : AppCompatActivity() {
 
         val isExamMode = mode == "EXAM_PHOTO"
         val defaultTitle = if (isExamMode) {
-            "Exam_Name_DOB_${SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())}"
+            "Exam_Photo_Name_DOB_${SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())}"
         } else {
             "Photo_${SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())}"
         }
@@ -227,7 +227,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
 
         val sectionHeader = TextView(this).apply {
-            text = if (isExamMode) "Exam Photo Name / DOB & Compress" else "Photo & Image Compress (KB / MB)"
+            text = if (isExamMode) "Exam Photo Name / DOB" else "Photo & Image Compress (KB / MB)"
             textSize = 13.5f
             setTextColor(0xFF0F172A.toInt())
             setTypeface(null, Typeface.BOLD)
@@ -333,7 +333,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
         body.addView(btnApplyExamStrip)
 
-        // Quick 1-Tap Target Size Buttons (20KB, 50KB, 100KB, 200KB, 1MB)
+        // Quick 1-Tap Target Size Buttons (20KB, 50KB, 100KB, 200KB)
         val presetRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
