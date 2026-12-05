@@ -66,6 +66,9 @@ class PdfIdStudioActivity : AppCompatActivity() {
     private lateinit var ivMergedPreview: ImageView
     private lateinit var etFileName: EditText
 
+    private val imgToPdfUris = ArrayList<Uri>()
+    private var tvImgToPdfStatus: TextView? = null
+
     private var selectedPdfUri: Uri? = null
     private var selectedPdfOrigKb = 0
     private var selectedPdfTotalPages = 0
@@ -92,6 +95,18 @@ class PdfIdStudioActivity : AppCompatActivity() {
     private val singleGalPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && uri.scheme == "content") {
             decodeUriSafe(uri, 2000)?.let { openCropPopup(it) }
+        }
+    }
+
+    private val multiImgToPdfPicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (!uris.isNullOrEmpty()) {
+            imgToPdfUris.clear()
+            imgToPdfUris.addAll(uris.filter { it.scheme == "content" }.take(30))
+            tvImgToPdfStatus?.text = if (imgToPdfUris.isNotEmpty()) {
+                "${imgToPdfUris.size} Photo(s) selected! Tap Save or Share PDF"
+            } else {
+                "No valid photos selected"
+            }
         }
     }
 
@@ -150,6 +165,7 @@ class PdfIdStudioActivity : AppCompatActivity() {
 
         val tvTitle = TextView(this).apply {
             text = when (mode) {
+                "IMG_TO_PDF" -> "Image to PDF Maker"
                 "SPLIT_PDF" -> "Split / Extract PDF Pages"
                 "PDF_TOOLS" -> "PDF Compress, Merge & Lock"
                 else -> "ID Card Front & Back Merger"
@@ -166,7 +182,14 @@ class PdfIdStudioActivity : AppCompatActivity() {
 
         val stamp = SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())
         etFileName = EditText(this).apply {
-            setText(if (mode == "SPLIT_PDF") "Extract_$stamp" else if (mode == "PDF_TOOLS") "Comp_$stamp" else "ID_$stamp")
+            setText(
+                when (mode) {
+                    "IMG_TO_PDF" -> "Photos_$stamp"
+                    "SPLIT_PDF" -> "Extract_$stamp"
+                    "PDF_TOOLS" -> "Comp_$stamp"
+                    else -> "ID_$stamp"
+                }
+            )
             hint = "Enter file name"; textSize = 14f; isSingleLine = true
             setTextColor(0xFF0F172A.toInt()); setBackgroundColor(0xFFFFFFFF.toInt())
             setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -175,6 +198,7 @@ class PdfIdStudioActivity : AppCompatActivity() {
         body.addView(etFileName)
 
         when (mode) {
+            "IMG_TO_PDF" -> setupImgToPdfUi(body, dp)
             "ID_MERGE" -> setupIdUi(body, dp, d)
             "SPLIT_PDF" -> setupSplitPdfUi(body, dp)
             else -> setupPdfToolsUi(body, dp)
@@ -188,6 +212,78 @@ class PdfIdStudioActivity : AppCompatActivity() {
         minWidth = 0; minimumWidth = 0; insetTop = 0; insetBottom = 0
         setPadding(dp(6), 0, dp(6), 0); setTypeface(null, Typeface.BOLD)
         setTextColor(fg); setBackgroundColor(bg)
+    }
+
+    // --- 0. IMAGE TO PDF MAKER ---
+    private fun setupImgToPdfUi(body: LinearLayout, dp: (Int) -> Int) {
+        tvImgToPdfStatus = TextView(this).apply {
+            text = "Step 1: Select one or more photos from Gallery"; textSize = 12.5f; gravity = Gravity.CENTER
+            setTextColor(0xFF14532D.toInt()); setTypeface(null, Typeface.BOLD); setBackgroundColor(0xFFDCFCE7.toInt())
+            setPadding(dp(10), dp(10), dp(10), dp(10)); layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+        }
+        body.addView(tvImgToPdfStatus)
+
+        body.addView(mkBtn("🖼 Select Photos from Gallery", 0xFFEA580C.toInt(), -1, 13.5f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(12) }
+            setOnClickListener { multiImgToPdfPicker.launch("image/*") }
+        })
+
+        val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actRow.addView(mkBtn("✓ Save to Docs", 0xFF14532D.toInt(), -1, 12.5f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) }
+            setOnClickListener { buildPdfFromImages(shareAfter = false) }
+        })
+        actRow.addView(mkBtn("Create & Share PDF", 0xFFEA580C.toInt(), -1, 12.5f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+            setOnClickListener { buildPdfFromImages(shareAfter = true) }
+        })
+        body.addView(actRow)
+    }
+
+    private fun buildPdfFromImages(shareAfter: Boolean) {
+        if (imgToPdfUris.isEmpty()) {
+            Toast.makeText(this, "Select photos first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val name = cleanName(etFileName.text.toString(), "Images_PDF")
+            val dir = File(filesDir, "DocMitra/Projects/$name").apply { mkdirs() }
+            val outPdf = File(cacheDir, "$name.pdf")
+            val doc = PdfDocument()
+            var addedCount = 0
+
+            for (uri in imgToPdfUris) {
+                val bmp = decodeUriSafe(uri, 2400) ?: continue
+                addedCount++
+                FileOutputStream(File(dir, String.format(Locale.US, "page_%04d.jpg", addedCount))).use {
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 95, it)
+                }
+                val pageInfo = PdfDocument.PageInfo.Builder(bmp.width, bmp.height, addedCount).create()
+                val page = doc.startPage(pageInfo)
+                page.canvas.drawBitmap(bmp, 0f, 0f, null)
+                doc.finishPage(page)
+                bmp.recycle()
+            }
+
+            if (addedCount == 0) {
+                doc.close()
+                Toast.makeText(this, "Could not read selected photos", Toast.LENGTH_SHORT).show()
+                return
+            }
+
+            dir.setLastModified(System.currentTimeMillis())
+            FileOutputStream(outPdf).use { doc.writeTo(it) }
+            doc.close()
+
+            if (shareAfter) {
+                sharePdf(outPdf)
+            } else {
+                Toast.makeText(this, "Saved $addedCount page(s) in '$name'!", Toast.LENGTH_LONG).show()
+                finish()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "PDF error: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     // --- 1. ID CARD MERGER ---
