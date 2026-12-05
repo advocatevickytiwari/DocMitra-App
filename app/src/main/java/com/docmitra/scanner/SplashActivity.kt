@@ -16,6 +16,16 @@ import com.google.android.material.card.MaterialCardView
 
 class SplashActivity : AppCompatActivity() {
 
+    private val splashHandler = Handler(Looper.getMainLooper())
+    private val navigateRunnable = Runnable {
+        if (!isFinishing && !isDestroyed) {
+            startActivity(Intent(this, MainActivity::class.java))
+            @Suppress("DEPRECATION")
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+            finish()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -34,7 +44,6 @@ class SplashActivity : AppCompatActivity() {
             setPadding(dp(24), dp(24), dp(24), dp(24))
         }
 
-        // 3D App Logo Card
         val logoCard = MaterialCardView(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(116), dp(116))
             radius = 28f * d
@@ -57,7 +66,6 @@ class SplashActivity : AppCompatActivity() {
         }
         logoCard.addView(ivLogo)
 
-        // Brand Name Row ("Doc" Orange + "Mitra" Dark Green)
         val brandRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -85,7 +93,6 @@ class SplashActivity : AppCompatActivity() {
         brandRow.addView(tvDoc)
         brandRow.addView(tvMitra)
 
-        // Tagline
         val tvTagline = TextView(this).apply {
             text = "HD Document Scanner • Offline & Secure"
             textSize = 13.5f
@@ -104,7 +111,6 @@ class SplashActivity : AppCompatActivity() {
         root.addView(tvTagline)
         setContentView(root)
 
-        // Smooth OKEN-style Zoom + Fade-In Animation
         logoCard.animate()
             .scaleX(1f)
             .scaleY(1f)
@@ -127,13 +133,11 @@ class SplashActivity : AppCompatActivity() {
             .setDuration(450L)
             .start()
 
-        // Launch Home Screen after 1.5 seconds
-        Handler(Looper.getMainLooper()).postDelayed({
-            if (!isFinishing && !isDestroyed) {
-                startActivity(Intent(this, MainActivity::class.java))
-                overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-                finish()
-            }
-        }, 1500L)
+        splashHandler.postDelayed(navigateRunnable, 1500L)
+    }
+
+    override fun onDestroy() {
+        splashHandler.removeCallbacks(navigateRunnable)
+        super.onDestroy()
     }
 }
