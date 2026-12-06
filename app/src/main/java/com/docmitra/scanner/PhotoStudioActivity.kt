@@ -102,6 +102,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         )
 
         mode = intent.getStringExtra("MODE") ?: "COMPRESS"
+        val isExamMode = mode == "EXAM_PHOTO"
 
         val density = resources.displayMetrics.density
         val dp = { v: Int -> (v * density).toInt() }
@@ -131,12 +132,8 @@ class PhotoStudioActivity : AppCompatActivity() {
             setOnClickListener { finish() }
         }
 
-        val isExamMode = mode == "EXAM_PHOTO"
-        val defaultTitle = if (isExamMode) {
-            "Exam_Photo_Name_DOB_${SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())}"
-        } else {
-            "Photo_${SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())}"
-        }
+        val stamp = SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())
+        val defaultTitle = if (isExamMode) "ExamPhoto_$stamp" else "Compress_$stamp"
 
         etDocName = styleInputField(
             EditText(this).apply {
@@ -164,7 +161,11 @@ class PhotoStudioActivity : AppCompatActivity() {
         topBar.addView(btnPickDoc)
         root.addView(topBar)
 
-        buildStudioUi(root, dp, isExamMode)
+        if (isExamMode) {
+            buildExamPhotoOnlyUi(root, dp)
+        } else {
+            buildCompressOnlyUi(root, dp)
+        }
 
         setContentView(root)
     }
@@ -215,9 +216,9 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== EXAM PHOTO NAME / DOB & IMAGE COMPRESS ====================
+    // ==================== 1. EXAM PHOTO NAME / DOB (ALAG MODE) ====================
 
-    private fun buildStudioUi(root: LinearLayout, dp: (Int) -> Int, isExamMode: Boolean) {
+    private fun buildExamPhotoOnlyUi(root: LinearLayout, dp: (Int) -> Int) {
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
@@ -226,21 +227,148 @@ class PhotoStudioActivity : AppCompatActivity() {
             setPadding(dp(14), dp(12), dp(14), dp(20))
         }
 
-        val sectionHeader = TextView(this).apply {
-            text = if (isExamMode) "Exam Photo Name / DOB" else "Photo & Image Compress (KB / MB)"
-            textSize = 13.5f
+        body.addView(TextView(this).apply {
+            text = "Exam Photo Name / DOB"
+            textSize = 14f
             setTextColor(0xFF0F172A.toInt())
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(8)
-            }
-        }
-        body.addView(sectionHeader)
+            ).apply { bottomMargin = dp(8) }
+        })
 
-        val btnSelectBig = makeCleanButton(
+        body.addView(makeCleanButton(
+            "📷  Select Exam Photo (Camera / Gallery)",
+            0xFFEA580C.toInt(),
+            0xFFFFFFFF.toInt(),
+            13.5f,
+            dp
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                bottomMargin = dp(10)
+            }
+            setOnClickListener { showDocumentSourceDialog() }
+        })
+
+        ivTargetDoc = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)).apply {
+                bottomMargin = dp(10)
+            }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(0xFFFFFFFF.toInt())
+            setImageResource(android.R.drawable.ic_menu_gallery)
+        }
+        body.addView(ivTargetDoc)
+
+        val statusTv = TextView(this).apply {
+            text = "Size: -- (KB / MB)"
+            textSize = 13f
+            setTextColor(0xFF14532D.toInt())
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setBackgroundColor(0xFFDCFCE7.toInt())
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        tvCompressStatus = statusTv
+        body.addView(statusTv)
+
+        // Name ऊपर और DOB नाम के नीचे
+        etCandidateName = styleInputField(
+            EditText(this).apply {
+                hint = "1. Candidate Name (Upar Line)"
+                textSize = 13.5f
+                setTextColor(0xFF0F172A.toInt())
+                setHintTextColor(0xFF64748B.toInt())
+                setBackgroundColor(0xFFFFFFFF.toInt())
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            }
+        )
+        body.addView(etCandidateName)
+
+        etDobText = styleInputField(
+            EditText(this).apply {
+                hint = "2. DOB (Name ke Niche Line, e.g. 14/01/1994)"
+                textSize = 13.5f
+                setTextColor(0xFF0F172A.toInt())
+                setHintTextColor(0xFF64748B.toInt())
+                setBackgroundColor(0xFFFFFFFF.toInt())
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+            }
+        )
+        body.addView(etDobText)
+
+        body.addView(makeCleanButton(
+            "✓ Add Name (Top) & DOB (Below) on Photo",
+            0xFF1E3A8A.toInt(),
+            0xFFFFFFFF.toInt(),
+            13f,
+            dp
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
+                bottomMargin = dp(10)
+            }
+            setOnClickListener { applyNameAndDobStrip() }
+        })
+
+        val examKbRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        listOf(50, 100).forEachIndexed { idx, kb ->
+            examKbRow.addView(makeCleanButton("Fit ${kb} KB", 0xFF334155.toInt(), 0xFFFFFFFF.toInt(), 12f, dp).apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                    if (idx == 0) marginEnd = dp(6)
+                }
+                setOnClickListener { compressToExactTargetKb(kb) }
+            })
+        }
+        body.addView(examKbRow)
+
+        addSaveAndShareButtons(body, dp, "ExamPhoto")
+
+        scroll.addView(body)
+        root.addView(scroll)
+    }
+
+    // ==================== 2. PHOTO & IMAGE COMPRESS (ALAG MODE) ====================
+
+    private fun buildCompressOnlyUi(root: LinearLayout, dp: (Int) -> Int) {
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(20))
+        }
+
+        body.addView(TextView(this).apply {
+            text = "Photo & Image Compress (KB / MB)"
+            textSize = 14f
+            setTextColor(0xFF0F172A.toInt())
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        })
+
+        body.addView(makeCleanButton(
             "📷  Select Photo (Camera / Gallery)",
             0xFFEA580C.toInt(),
             0xFFFFFFFF.toInt(),
@@ -251,8 +379,7 @@ class PhotoStudioActivity : AppCompatActivity() {
                 bottomMargin = dp(10)
             }
             setOnClickListener { showDocumentSourceDialog() }
-        }
-        body.addView(btnSelectBig)
+        })
 
         ivTargetDoc = ImageView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(230)).apply {
@@ -275,97 +402,37 @@ class PhotoStudioActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(10)
-            }
+            ).apply { bottomMargin = dp(10) }
         }
         tvCompressStatus = statusTv
         body.addView(statusTv)
 
-        // Name ऊपर और DOB नाम के नीचे
-        etCandidateName = styleInputField(
-            EditText(this).apply {
-                hint = "1. Candidate Name (Upar Line)"
-                textSize = 13.5f
-                setTextColor(0xFF0F172A.toInt())
-                setHintTextColor(0xFF64748B.toInt())
-                setBackgroundColor(0xFFFFFFFF.toInt())
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(8)
-                }
-            }
-        )
-        body.addView(etCandidateName)
-
-        etDobText = styleInputField(
-            EditText(this).apply {
-                hint = "2. DOB (Name ke Niche Line, e.g. 14/01/1994)"
-                textSize = 13.5f
-                setTextColor(0xFF0F172A.toInt())
-                setHintTextColor(0xFF64748B.toInt())
-                setBackgroundColor(0xFFFFFFFF.toInt())
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = dp(8)
-                }
-            }
-        )
-        body.addView(etDobText)
-
-        val btnApplyExamStrip = makeCleanButton(
-            "✓ Apply Name (Top) & DOB (Below)",
-            0xFF1E3A8A.toInt(),
-            0xFFFFFFFF.toInt(),
-            12.5f,
-            dp
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
-                bottomMargin = dp(12)
-            }
-            setOnClickListener { applyNameAndDobStrip() }
-        }
-        body.addView(btnApplyExamStrip)
-
-        // Quick 1-Tap Target Size Buttons (20KB, 50KB, 100KB, 200KB)
         val presetRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(8)
-            }
+            ).apply { bottomMargin = dp(8) }
         }
 
         val targets = listOf(20, 50, 100, 200)
         targets.forEachIndexed { idx, targetKb ->
-            val b = makeCleanButton("${targetKb} KB", 0xFF334155.toInt(), 0xFFFFFFFF.toInt(), 11.5f, dp).apply {
+            presetRow.addView(makeCleanButton("${targetKb} KB", 0xFF334155.toInt(), 0xFFFFFFFF.toInt(), 11.5f, dp).apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
                     if (idx < targets.lastIndex) marginEnd = dp(5)
                 }
                 setOnClickListener { compressToExactTargetKb(targetKb) }
-            }
-            presetRow.addView(b)
+            })
         }
         body.addView(presetRow)
 
-        // Custom KB Input with visible cursor + MB quick button
         val customKbRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(10)
-            }
+            ).apply { bottomMargin = dp(10) }
         }
 
         etCustomKb = styleInputField(
@@ -377,9 +444,7 @@ class PhotoStudioActivity : AppCompatActivity() {
                 setHintTextColor(0xFF64748B.toInt())
                 setBackgroundColor(0xFFFFFFFF.toInt())
                 setPadding(dp(12), dp(9), dp(12), dp(9))
-                layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
-                    marginEnd = dp(6)
-                }
+                layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) }
                 addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -395,9 +460,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         )
 
         val btnApplyCustomKb = makeCleanButton("Set KB", 0xFF059669.toInt(), 0xFFFFFFFF.toInt(), 12f, dp).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(76), dp(42)).apply {
-                marginEnd = dp(6)
-            }
+            layoutParams = LinearLayout.LayoutParams(dp(76), dp(42)).apply { marginEnd = dp(6) }
             setOnClickListener {
                 val kbVal = etCustomKb.text.toString().trim().toIntOrNull()?.coerceAtLeast(5)
                 if (kbVal != null) {
@@ -418,13 +481,12 @@ class PhotoStudioActivity : AppCompatActivity() {
         customKbRow.addView(btnOneMb)
         body.addView(customKbRow)
 
-        val sliderLabel = TextView(this).apply {
+        body.addView(TextView(this).apply {
             text = "Manual Quality Slider (Drag Left for Smaller KB / MB):"
             textSize = 12f
             setTextColor(0xFF475569.toInt())
             setPadding(0, 0, 0, dp(4))
-        }
-        body.addView(sliderLabel)
+        })
 
         val sbQuality = SeekBar(this).apply {
             max = 95
@@ -432,9 +494,7 @@ class PhotoStudioActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(14)
-            }
+            ).apply { bottomMargin = dp(14) }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (baseBitmap != null) {
@@ -448,11 +508,18 @@ class PhotoStudioActivity : AppCompatActivity() {
         sbQualityRef = sbQuality
         body.addView(sbQuality)
 
+        addSaveAndShareButtons(body, dp, "Compressed")
+
+        scroll.addView(body)
+        root.addView(scroll)
+    }
+
+    private fun addSaveAndShareButtons(body: LinearLayout, dp: (Int) -> Int, fallbackName: String) {
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
 
-        val btnSaveCompressed = makeCleanButton("✓ Save Photo", 0xFF14532D.toInt(), 0xFFFFFFFF.toInt(), 13f, dp).apply {
+        actionRow.addView(makeCleanButton("✓ Save Photo", 0xFF14532D.toInt(), 0xFFFFFFFF.toInt(), 13f, dp).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) }
             setOnClickListener {
                 val bytes = compressedBytes
@@ -462,13 +529,13 @@ class PhotoStudioActivity : AppCompatActivity() {
                 }
                 val kb = (bytes.size / 1024).coerceAtLeast(1)
                 val sizeTag = if (kb >= 1024) String.format(Locale.US, "%.1fMB", kb / 1024.0) else "${kb}KB"
-                val name = "${sanitizeSimple(etDocName.text.toString(), "Photo")}_${sizeTag}.jpg"
+                val name = "${sanitizeSimple(etDocName.text.toString(), fallbackName)}_${sizeTag}.jpg"
                 saveRawJpegBytesToGallery(bytes, name)
                 Toast.makeText(this@PhotoStudioActivity, "Saved (${formatSizeKbOrMb(kb)}) to Gallery!", Toast.LENGTH_LONG).show()
             }
-        }
+        })
 
-        val btnShareCompressed = makeCleanButton("Share Photo", 0xFFEA580C.toInt(), 0xFFFFFFFF.toInt(), 13f, dp).apply {
+        actionRow.addView(makeCleanButton("Share Photo", 0xFFEA580C.toInt(), 0xFFFFFFFF.toInt(), 13f, dp).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
             setOnClickListener {
                 val bytes = compressedBytes
@@ -478,7 +545,7 @@ class PhotoStudioActivity : AppCompatActivity() {
                 }
                 val kb = (bytes.size / 1024).coerceAtLeast(1)
                 val sizeTag = if (kb >= 1024) String.format(Locale.US, "%.1fMB", kb / 1024.0) else "${kb}KB"
-                val name = "${sanitizeSimple(etDocName.text.toString(), "Photo")}_${sizeTag}.jpg"
+                val name = "${sanitizeSimple(etDocName.text.toString(), fallbackName)}_${sizeTag}.jpg"
                 val cacheImg = File(cacheDir, name)
                 FileOutputStream(cacheImg).use { it.write(bytes) }
                 val uri = FileProvider.getUriForFile(
@@ -493,15 +560,12 @@ class PhotoStudioActivity : AppCompatActivity() {
                 }
                 startActivity(Intent.createChooser(share, "Share Photo"))
             }
-        }
+        })
 
-        actionRow.addView(btnSaveCompressed)
-        actionRow.addView(btnShareCompressed)
         body.addView(actionRow)
-
-        scroll.addView(body)
-        root.addView(scroll)
     }
+
+    // ==================== PHOTO STRIP & COMPRESSION LOGIC ====================
 
     private fun applyNameAndDobStrip() {
         val src = baseBitmap ?: run {
