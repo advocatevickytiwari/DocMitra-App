@@ -9,7 +9,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -21,6 +20,8 @@ import android.provider.MediaStore
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.ImageView
@@ -40,6 +41,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class PhotoStudioActivity : AppCompatActivity() {
 
@@ -48,6 +50,14 @@ class PhotoStudioActivity : AppCompatActivity() {
     private var originalSizeKb: Int = 0
     private var compressedBytes: ByteArray? = null
     private var tempCamFile: File? = null
+
+    @Volatile
+    private var isProcessing = false
+    private val workerExec = Executors.newSingleThreadExecutor()
+
+    private var activeScrollView: ScrollView? = null
+    private var activeBodyView: LinearLayout? = null
+    private var globalLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
 
     private lateinit var ivTargetDoc: ImageView
     private lateinit var etDocName: EditText
@@ -69,12 +79,18 @@ class PhotoStudioActivity : AppCompatActivity() {
         val f = tempCamFile
         if (ok && f != null && f.exists() && f.length() > 0) {
             val origKb = (f.length() / 1024L).toInt().coerceAtLeast(1)
-            val bmp = decodeScaledFile(f, 1800)
-            f.delete()
-            if (bmp != null) {
-                originalSizeKb = origKb
-                setLoadedBitmap(bmp)
+            workerExec.execute {
+                val bmp = decodeScaledFile(f, 1800)
+                f.delete()
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && bmp != null) {
+                        originalSizeKb = origKb
+                        setLoadedBitmap(bmp)
+                    }
+                }
             }
+        } else {
+            f?.delete()
         }
     }
 
@@ -82,11 +98,22 @@ class PhotoStudioActivity : AppCompatActivity() {
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null && uri.scheme == "content") {
-            val origBytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            val origKb = ((origBytes?.size ?: 0) / 1024).coerceAtLeast(1)
-            decodeScaledUri(uri, 1800)?.let {
-                originalSizeKb = origKb
-                setLoadedBitmap(it)
+            workerExec.execute {
+                val origBytes = try {
+                    contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                } catch (_: Exception) {
+                    null
+                }
+                val origKb = ((origBytes?.size ?: 0) / 1024).coerceAtLeast(1)
+                val bmp = decodeScaledUri(uri, 1800)
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && bmp != null) {
+                        originalSizeKb = origKb
+                        setLoadedBitmap(bmp)
+                    } else if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "Could not load image", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
     }
@@ -169,7 +196,47 @@ class PhotoStudioActivity : AppCompatActivity() {
             buildCompressOnlyUi(root, dp)
         }
 
+        installKeyboardScrollWatcher(root)
         setContentView(root)
+    }
+
+    override fun onDestroy() {
+        val listener = globalLayoutListener
+        if (listener != null) {
+            window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+            globalLayoutListener = null
+        }
+        workerExec.shutdownNow()
+        baseBitmap?.let {
+            if (!it.isRecycled) it.recycle()
+        }
+        baseBitmap = null
+        super.onDestroy()
+    }
+
+    private fun installKeyboardScrollWatcher(rootView: View) {
+        val listener = ViewTreeObserver.OnGlobalLayoutListener {
+            val sv = activeScrollView ?: return@OnGlobalLayoutListener
+            val focused = currentFocus as? EditText ?: return@OnGlobalLayoutListener
+            if (focused.parent == null) return@OnGlobalLayoutListener
+            sv.post {
+                val targetY = (focused.bottom - sv.height / 2).coerceAtLeast(0)
+                sv.smoothScrollTo(0, targetY)
+            }
+        }
+        globalLayoutListener = listener
+        rootView.viewTreeObserver.addOnGlobalLayoutListener(listener)
+    }
+
+    private fun scrollFocusedFieldIntoView(field: View) {
+        val sv = activeScrollView ?: return
+        val body = activeBodyView ?: return
+        field.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            val offsetInBody = field.top
+            val desiredScroll = (offsetInBody - sv.height / 3).coerceIn(0, (body.height - sv.height).coerceAtLeast(0))
+            sv.smoothScrollTo(0, desiredScroll)
+        }, 200)
     }
 
     private fun styleInputField(editText: EditText, cursorColor: Int = 0xFF1E3A8A.toInt()): EditText {
@@ -182,16 +249,10 @@ class PhotoStudioActivity : AppCompatActivity() {
                 textCursorDrawable = ColorDrawable(cursorColor)
             }
             setOnFocusChangeListener { v, hasFocus ->
-                if (hasFocus) {
-                    v.postDelayed({
-                        v.requestRectangleOnScreen(Rect(0, 0, v.width, v.height + 160), false)
-                    }, 220)
-                }
+                if (hasFocus) scrollFocusedFieldIntoView(v)
             }
             setOnClickListener { v ->
-                v.postDelayed({
-                    v.requestRectangleOnScreen(Rect(0, 0, v.width, v.height + 160), false)
-                }, 220)
+                scrollFocusedFieldIntoView(v)
             }
         }
     }
@@ -252,8 +313,10 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(180))
+            setPadding(dp(14), dp(12), dp(14), dp(220))
         }
+        activeScrollView = scroll
+        activeBodyView = body
 
         body.addView(TextView(this).apply {
             text = "Exam Photo (Passport Size + White Plate Bold Name & DOB)"
@@ -366,8 +429,10 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(180))
+            setPadding(dp(14), dp(12), dp(14), dp(220))
         }
+        activeScrollView = scroll
+        activeBodyView = body
 
         body.addView(TextView(this).apply {
             text = "Photo & Image Compress"
@@ -499,8 +564,12 @@ class PhotoStudioActivity : AppCompatActivity() {
                 val kb = (bytes.size / 1024).coerceAtLeast(1)
                 val sizeTag = if (kb >= 1024) String.format(Locale.US, "%.1fMB", kb / 1024.0) else "${kb}KB"
                 val name = "${sanitizeSimple(etDocName.text.toString(), fallbackName)}_${sizeTag}.jpg"
-                saveRawJpegBytesToGallery(bytes, name)
-                Toast.makeText(this@PhotoStudioActivity, "Saved (${formatSizeKbOrMb(kb)}) to Gallery!", Toast.LENGTH_LONG).show()
+                val saved = saveRawJpegBytesToGallery(bytes, name)
+                if (saved) {
+                    Toast.makeText(this@PhotoStudioActivity, "Saved (${formatSizeKbOrMb(kb)}) to Gallery!", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this@PhotoStudioActivity, "Could not save photo to Gallery", Toast.LENGTH_SHORT).show()
+                }
             }
         })
 
@@ -512,22 +581,26 @@ class PhotoStudioActivity : AppCompatActivity() {
                     Toast.makeText(this@PhotoStudioActivity, "Please select a photo first", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                val kb = (bytes.size / 1024).coerceAtLeast(1)
-                val sizeTag = if (kb >= 1024) String.format(Locale.US, "%.1fMB", kb / 1024.0) else "${kb}KB"
-                val name = "${sanitizeSimple(etDocName.text.toString(), fallbackName)}_${sizeTag}.jpg"
-                val cacheImg = File(cacheDir, name)
-                FileOutputStream(cacheImg).use { it.write(bytes) }
-                val uri = FileProvider.getUriForFile(
-                    this@PhotoStudioActivity,
-                    "${packageName}.fileprovider",
-                    cacheImg
-                )
-                val share = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/jpeg"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                try {
+                    val kb = (bytes.size / 1024).coerceAtLeast(1)
+                    val sizeTag = if (kb >= 1024) String.format(Locale.US, "%.1fMB", kb / 1024.0) else "${kb}KB"
+                    val name = "${sanitizeSimple(etDocName.text.toString(), fallbackName)}_${sizeTag}.jpg"
+                    val cacheImg = File(cacheDir, name)
+                    FileOutputStream(cacheImg).use { it.write(bytes) }
+                    val uri = FileProvider.getUriForFile(
+                        this@PhotoStudioActivity,
+                        "${packageName}.fileprovider",
+                        cacheImg
+                    )
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/jpeg"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(share, "Share Photo"))
+                } catch (e: Exception) {
+                    Toast.makeText(this@PhotoStudioActivity, "Share error: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
-                startActivity(Intent.createChooser(share, "Share Photo"))
             }
         })
 
@@ -536,98 +609,141 @@ class PhotoStudioActivity : AppCompatActivity() {
 
     // ==================== PASSPORT PLATE & COMPRESSION LOGIC ====================
 
+    private fun autoFitTextSize(paint: Paint, text: String, maxWidth: Float, maxSize: Float, minSize: Float) {
+        var size = maxSize
+        paint.textSize = size
+        while (size > minSize && paint.measureText(text) > maxWidth) {
+            size -= 1f
+            paint.textSize = size
+        }
+    }
+
     private fun buildPassportPhotoWithWhitePlate() {
         val src = baseBitmap ?: run {
             Toast.makeText(this, "Please select a photo first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (isProcessing) {
+            Toast.makeText(this, "Processing, please wait...", Toast.LENGTH_SHORT).show()
             return
         }
 
         val nameVal = etCandidateName.text.toString().trim().uppercase(Locale.getDefault())
         val dobVal = etDobText.text.toString().trim()
 
-        val passportWidth = 420
-        val passportPhotoHeight = 540
-        val hasName = nameVal.isNotEmpty()
-        val hasDob = dobVal.isNotEmpty()
-        val plateHeight = when {
-            hasName && hasDob -> 116
-            hasName || hasDob -> 76
-            else -> 0
+        if (nameVal.isEmpty() && dobVal.isEmpty()) {
+            Toast.makeText(this, "Enter Name or DOB first", Toast.LENGTH_SHORT).show()
+            return
         }
 
-        val totalHeight = passportPhotoHeight + plateHeight
-        val outBmp = Bitmap.createBitmap(passportWidth, totalHeight, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(outBmp)
-        canvas.drawColor(Color.WHITE)
-
-        val photoBox = RectF(0f, 0f, passportWidth.toFloat(), passportPhotoHeight.toFloat())
-        val srcRatio = src.width.toFloat() / src.height.coerceAtLeast(1).toFloat()
-        val boxRatio = photoBox.width() / photoBox.height()
-
-        val drawW: Float
-        val drawH: Float
-        if (srcRatio > boxRatio) {
-            drawW = photoBox.width()
-            drawH = drawW / srcRatio
-        } else {
-            drawH = photoBox.height()
-            drawW = drawH * srcRatio
-        }
-        val left = (photoBox.width() - drawW) / 2f
-        val top = (photoBox.height() - drawH) / 2f
-        val destPhotoRect = RectF(left, top, left + drawW, top + drawH)
-
-        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(src, null, destPhotoRect, bmpPaint)
-
-        if (plateHeight > 0) {
-            val plateTop = passportPhotoHeight.toFloat()
-            val plateBottom = totalHeight.toFloat()
-
-            canvas.drawRect(0f, plateTop, passportWidth.toFloat(), plateBottom, Paint().apply {
-                color = Color.WHITE
-                style = Paint.Style.FILL
-            })
-
-            canvas.drawLine(
-                0f,
-                plateTop,
-                passportWidth.toFloat(),
-                plateTop,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = 0xFF0F172A.toInt()
-                    strokeWidth = 2.5f
+        isProcessing = true
+        workerExec.execute {
+            try {
+                val passportWidth = 420
+                val passportPhotoHeight = 540
+                val hasName = nameVal.isNotEmpty()
+                val hasDob = dobVal.isNotEmpty()
+                val plateHeight = when {
+                    hasName && hasDob -> 116
+                    hasName || hasDob -> 76
+                    else -> 0
                 }
-            )
 
-            val boldTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.BLACK
-                textSize = 30f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-            }
+                val totalHeight = passportPhotoHeight + plateHeight
+                val outBmp = Bitmap.createBitmap(passportWidth, totalHeight, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(outBmp)
+                canvas.drawColor(Color.WHITE)
 
-            val centerX = passportWidth / 2f
-            if (hasName && hasDob) {
-                val topLineY = plateTop + (plateHeight * 0.33f) - ((boldTextPaint.descent() + boldTextPaint.ascent()) / 2f)
-                val bottomLineY = plateTop + (plateHeight * 0.73f) - ((boldTextPaint.descent() + boldTextPaint.ascent()) / 2f)
-                canvas.drawText(nameVal, centerX, topLineY, boldTextPaint)
-                canvas.drawText(dobVal, centerX, bottomLineY, boldTextPaint)
-            } else if (hasName) {
-                val singleY = plateTop + (plateHeight / 2f) - ((boldTextPaint.descent() + boldTextPaint.ascent()) / 2f)
-                canvas.drawText(nameVal, centerX, singleY, boldTextPaint)
-            } else {
-                val singleY = plateTop + (plateHeight / 2f) - ((boldTextPaint.descent() + boldTextPaint.ascent()) / 2f)
-                canvas.drawText(dobVal, centerX, singleY, boldTextPaint)
+                val photoBox = RectF(0f, 0f, passportWidth.toFloat(), passportPhotoHeight.toFloat())
+                val srcRatio = src.width.toFloat() / src.height.coerceAtLeast(1).toFloat()
+                val boxRatio = photoBox.width() / photoBox.height()
+
+                val drawW: Float
+                val drawH: Float
+                if (srcRatio > boxRatio) {
+                    drawW = photoBox.width()
+                    drawH = drawW / srcRatio
+                } else {
+                    drawH = photoBox.height()
+                    drawW = drawH * srcRatio
+                }
+                val left = (photoBox.width() - drawW) / 2f
+                val top = (photoBox.height() - drawH) / 2f
+                val destPhotoRect = RectF(left, top, left + drawW, top + drawH)
+
+                val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                canvas.drawBitmap(src, null, destPhotoRect, bmpPaint)
+
+                if (plateHeight > 0) {
+                    val plateTop = passportPhotoHeight.toFloat()
+                    val plateBottom = totalHeight.toFloat()
+
+                    canvas.drawRect(0f, plateTop, passportWidth.toFloat(), plateBottom, Paint().apply {
+                        color = Color.WHITE
+                        style = Paint.Style.FILL
+                    })
+
+                    canvas.drawLine(
+                        0f,
+                        plateTop,
+                        passportWidth.toFloat(),
+                        plateTop,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = 0xFF0F172A.toInt()
+                            strokeWidth = 2.5f
+                        }
+                    )
+
+                    val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.BLACK
+                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        textAlign = Paint.Align.CENTER
+                    }
+                    autoFitTextSize(namePaint, nameVal, passportWidth - 24f, 30f, 15f)
+
+                    val dobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xFF0F172A.toInt()
+                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        textAlign = Paint.Align.CENTER
+                    }
+                    autoFitTextSize(dobPaint, dobVal, passportWidth - 24f, 27f, 15f)
+
+                    val centerX = passportWidth / 2f
+                    if (hasName && hasDob) {
+                        val topLineY = plateTop + (plateHeight * 0.33f) - ((namePaint.descent() + namePaint.ascent()) / 2f)
+                        val bottomLineY = plateTop + (plateHeight * 0.73f) - ((dobPaint.descent() + dobPaint.ascent()) / 2f)
+                        canvas.drawText(nameVal, centerX, topLineY, namePaint)
+                        canvas.drawText(dobVal, centerX, bottomLineY, dobPaint)
+                    } else if (hasName) {
+                        val singleY = plateTop + (plateHeight / 2f) - ((namePaint.descent() + namePaint.ascent()) / 2f)
+                        canvas.drawText(nameVal, centerX, singleY, namePaint)
+                    } else {
+                        val singleY = plateTop + (plateHeight / 2f) - ((dobPaint.descent() + dobPaint.ascent()) / 2f)
+                        canvas.drawText(dobVal, centerX, singleY, dobPaint)
+                    }
+                }
+
+                val baos = ByteArrayOutputStream()
+                outBmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
+                val newOrigKb = (baos.size() / 1024).coerceAtLeast(1)
+
+                runOnUiThread {
+                    isProcessing = false
+                    if (!isFinishing && !isDestroyed) {
+                        originalSizeKb = newOrigKb
+                        replaceBaseBitmap(outBmp)
+                        Toast.makeText(this, "Bold Name & DOB added on White Plate!", Toast.LENGTH_SHORT).show()
+                    } else {
+                        outBmp.recycle()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    isProcessing = false
+                    Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
             }
         }
-
-        val baos = ByteArrayOutputStream()
-        outBmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
-        originalSizeKb = (baos.size() / 1024).coerceAtLeast(1)
-
-        setLoadedBitmap(outBmp)
-        Toast.makeText(this, "Bold Name & DOB added on White Plate!", Toast.LENGTH_SHORT).show()
     }
 
     private fun compressToExactTargetKb(targetKb: Int) {
@@ -635,58 +751,101 @@ class PhotoStudioActivity : AppCompatActivity() {
             Toast.makeText(this, "Please select a photo first", Toast.LENGTH_SHORT).show()
             return
         }
-
-        var working = bmp
-        var bestBytes: ByteArray? = null
-
-        for (scaleStep in 0..5) {
-            for (q in 92 downTo 15 step 5) {
-                val baos = ByteArrayOutputStream()
-                working.compress(Bitmap.CompressFormat.JPEG, q, baos)
-                val arr = baos.toByteArray()
-                bestBytes = arr
-                if (arr.size / 1024 <= targetKb) {
-                    compressedBytes = arr
-                    val finalKb = (arr.size / 1024).coerceAtLeast(1)
-                    tvCompressStatus?.text =
-                        "Original: ${formatSizeKbOrMb(originalSizeKb)}  →  New: ${formatSizeKbOrMb(finalKb)}"
-                    ivTargetDoc.setImageBitmap(BitmapFactory.decodeByteArray(arr, 0, arr.size))
-                    return
-                }
-            }
-            val nextW = (working.width * 0.72f).toInt().coerceAtLeast(220)
-            val nextH = (working.height * 0.72f).toInt().coerceAtLeast(220)
-            working = Bitmap.createScaledBitmap(working, nextW, nextH, true)
+        if (isProcessing) {
+            Toast.makeText(this, "Compressing, please wait...", Toast.LENGTH_SHORT).show()
+            return
         }
 
-        bestBytes?.let { arr ->
-            compressedBytes = arr
-            val finalKb = (arr.size / 1024).coerceAtLeast(1)
-            tvCompressStatus?.text =
-                "Original: ${formatSizeKbOrMb(originalSizeKb)}  →  New: ${formatSizeKbOrMb(finalKb)}"
-            ivTargetDoc.setImageBitmap(BitmapFactory.decodeByteArray(arr, 0, arr.size))
+        isProcessing = true
+        workerExec.execute {
+            try {
+                var working = bmp
+                var bestBytes: ByteArray? = null
+                var matchedTarget = false
+
+                for (scaleStep in 0..5) {
+                    for (q in 92 downTo 15 step 5) {
+                        val baos = ByteArrayOutputStream()
+                        working.compress(Bitmap.CompressFormat.JPEG, q, baos)
+                        val arr = baos.toByteArray()
+                        bestBytes = arr
+                        if (arr.size / 1024 <= targetKb) {
+                            matchedTarget = true
+                            break
+                        }
+                    }
+                    if (matchedTarget) break
+                    val nextW = (working.width * 0.72f).toInt().coerceAtLeast(220)
+                    val nextH = (working.height * 0.72f).toInt().coerceAtLeast(220)
+                    val scaled = Bitmap.createScaledBitmap(working, nextW, nextH, true)
+                    if (working !== bmp && !working.isRecycled) {
+                        working.recycle()
+                    }
+                    working = scaled
+                }
+
+                if (working !== bmp && !working.isRecycled) {
+                    working.recycle()
+                }
+
+                val finalArr = bestBytes
+                val previewBmp = if (finalArr != null) {
+                    BitmapFactory.decodeByteArray(finalArr, 0, finalArr.size)
+                } else null
+
+                runOnUiThread {
+                    isProcessing = false
+                    if (!isFinishing && !isDestroyed && finalArr != null) {
+                        compressedBytes = finalArr
+                        val finalKb = (finalArr.size / 1024).coerceAtLeast(1)
+                        val note = if (matchedTarget) "" else " (Closest fit)"
+                        tvCompressStatus?.text =
+                            "Original: ${formatSizeKbOrMb(originalSizeKb)}  →  New: ${formatSizeKbOrMb(finalKb)}$note"
+                        if (previewBmp != null) {
+                            ivTargetDoc.setImageBitmap(previewBmp)
+                        }
+                    } else {
+                        previewBmp?.recycle()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    isProcessing = false
+                    Toast.makeText(this, "Compress error: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
-    private fun saveRawJpegBytesToGallery(bytes: ByteArray, fileName: String) {
-        try {
+    private fun saveRawJpegBytesToGallery(bytes: ByteArray, fileName: String): Boolean {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                     put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                     put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DocMitra")
                 }
-                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                uri?.let { contentResolver.openOutputStream(it)?.use { out -> out.write(bytes) } }
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                } ?: return false
+                true
             } else {
                 val dir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
                     "DocMitra"
                 )
-                if (!dir.exists()) dir.mkdirs()
-                FileOutputStream(File(dir, fileName)).use { out -> out.write(bytes) }
+                if (!dir.exists() && !dir.mkdirs()) return false
+                FileOutputStream(File(dir, fileName)).use { out ->
+                    out.write(bytes)
+                    out.flush()
+                }
+                true
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            false
+        }
     }
 
     // ==================== SHARED DIALOGS & HELPERS ====================
@@ -757,16 +916,24 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
     }
 
-    private fun setLoadedBitmap(bmp: Bitmap) {
-        baseBitmap = bmp
-        ivTargetDoc.setImageBitmap(bmp)
+    private fun replaceBaseBitmap(newBmp: Bitmap) {
+        val old = baseBitmap
+        baseBitmap = newBmp
+        ivTargetDoc.setImageBitmap(newBmp)
+        if (old != null && old !== newBmp && !old.isRecycled) {
+            old.recycle()
+        }
         val baos = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+        newBmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
         val arr = baos.toByteArray()
         compressedBytes = arr
         val currentKb = (arr.size / 1024).coerceAtLeast(1)
         tvCompressStatus?.text =
             "Original: ${formatSizeKbOrMb(originalSizeKb)}  →  Current: ${formatSizeKbOrMb(currentKb)}"
+    }
+
+    private fun setLoadedBitmap(bmp: Bitmap) {
+        replaceBaseBitmap(bmp)
     }
 
     private fun sanitizeSimple(raw: String, fallback: String): String {
