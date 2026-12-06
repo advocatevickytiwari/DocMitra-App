@@ -17,17 +17,14 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
-import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,6 +39,8 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
 
 class PhotoStudioActivity : AppCompatActivity() {
 
@@ -55,9 +54,8 @@ class PhotoStudioActivity : AppCompatActivity() {
     private lateinit var etDocName: EditText
     private lateinit var etCandidateName: EditText
     private lateinit var etDobText: EditText
-    private lateinit var etCustomKb: EditText
+    private lateinit var etTargetSizeInput: EditText
     private var tvCompressStatus: TextView? = null
-    private var sbQualityRef: SeekBar? = null
 
     private val cameraPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -134,7 +132,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
 
         val stamp = SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())
-        val defaultTitle = if (isExamMode) "ExamPassport_$stamp" else "Compress_$stamp"
+        val defaultTitle = if (isExamMode) "ExamPhoto_$stamp" else "Compress_$stamp"
 
         etDocName = styleInputField(
             EditText(this).apply {
@@ -163,9 +161,9 @@ class PhotoStudioActivity : AppCompatActivity() {
         root.addView(topBar)
 
         if (isExamMode) {
-            buildExamPhotoOnlyUi(root, dp)
+            buildExamPhotoUi(root, dp)
         } else {
-            buildCompressOnlyUi(root, dp)
+            buildCompressUi(root, dp)
         }
 
         setContentView(root)
@@ -193,6 +191,19 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
     }
 
+    private fun parseTargetKbFromText(rawText: String): Int? {
+        val cleaned = rawText.trim().lowercase(Locale.US)
+        if (cleaned.isEmpty()) return null
+        val numberPart = cleaned.replace("mb", "").replace("kb", "").trim().toDoubleOrNull() ?: return null
+        if (numberPart <= 0.0) return null
+        val kb = if (cleaned.contains("mb")) {
+            (numberPart * 1024.0).toInt()
+        } else {
+            numberPart.toInt()
+        }
+        return kb.coerceIn(5, 25 * 1024)
+    }
+
     private fun makeCleanButton(
         label: String,
         bgColor: Int,
@@ -217,150 +228,20 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== 1. EXAM PHOTO (PASSPORT SIZE + WHITE PLATE NAME & DOB) ====================
+    // ==================== 1. EXAM PHOTO (PASSPORT + WHITE BG + BOLD NAME & DOB) ====================
 
-    private fun buildExamPhotoOnlyUi(root: LinearLayout, dp: (Int) -> Int) {
+    private fun buildExamPhotoUi(root: LinearLayout, dp: (Int) -> Int) {
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(20))
+            setPadding(dp(14), dp(12), dp(14), dp(22))
         }
 
         body.addView(TextView(this).apply {
-            text = "Exam Photo (Passport Size 3.5×4.5 + White Name/DOB Plate)"
+            text = "Exam Photo (Passport Size + White Plate Bold Name & DOB)"
             textSize = 13.5f
-            setTextColor(0xFF0F172A.toInt())
-            setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
-        })
-
-        body.addView(makeCleanButton(
-            "📷  Select Photo for Passport Size (Camera / Gallery)",
-            0xFFEA580C.toInt(),
-            0xFFFFFFFF.toInt(),
-            13f,
-            dp
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
-                bottomMargin = dp(10)
-            }
-            setOnClickListener { showDocumentSourceDialog() }
-        })
-
-        ivTargetDoc = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(245)).apply {
-                bottomMargin = dp(10)
-            }
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setBackgroundColor(0xFFFFFFFF.toInt())
-            setImageResource(android.R.drawable.ic_menu_gallery)
-        }
-        body.addView(ivTargetDoc)
-
-        val statusTv = TextView(this).apply {
-            text = "Passport Size (3.5:4.5) • Size: -- (KB / MB)"
-            textSize = 12.5f
-            setTextColor(0xFF14532D.toInt())
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setBackgroundColor(0xFFDCFCE7.toInt())
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-        }
-        tvCompressStatus = statusTv
-        body.addView(statusTv)
-
-        // Name ऊपर और DOB नाम के नीचे
-        etCandidateName = styleInputField(
-            EditText(this).apply {
-                hint = "1. Candidate Name (White Plate - Upar Line)"
-                textSize = 13.5f
-                setTextColor(0xFF0F172A.toInt())
-                setHintTextColor(0xFF64748B.toInt())
-                setBackgroundColor(0xFFFFFFFF.toInt())
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(8) }
-            }
-        )
-        body.addView(etCandidateName)
-
-        etDobText = styleInputField(
-            EditText(this).apply {
-                hint = "2. DOB (White Plate - Name ke Niche, e.g. 14/01/1994)"
-                textSize = 13.5f
-                setTextColor(0xFF0F172A.toInt())
-                setHintTextColor(0xFF64748B.toInt())
-                setBackgroundColor(0xFFFFFFFF.toInt())
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(10) }
-            }
-        )
-        body.addView(etDobText)
-
-        body.addView(makeCleanButton(
-            "✓ Make Passport Photo + White Name & DOB Plate",
-            0xFF1E3A8A.toInt(),
-            0xFFFFFFFF.toInt(),
-            12.5f,
-            dp
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
-                bottomMargin = dp(10)
-            }
-            setOnClickListener { buildPassportPhotoWithWhitePlate() }
-        })
-
-        val examKbRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
-        }
-        listOf(50, 100).forEachIndexed { idx, kb ->
-            examKbRow.addView(makeCleanButton("Fit ${kb} KB", 0xFF334155.toInt(), 0xFFFFFFFF.toInt(), 12f, dp).apply {
-                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
-                    if (idx == 0) marginEnd = dp(6)
-                }
-                setOnClickListener { compressToExactTargetKb(kb) }
-            })
-        }
-        body.addView(examKbRow)
-
-        addSaveAndShareButtons(body, dp, "ExamPassport")
-
-        scroll.addView(body)
-        root.addView(scroll)
-    }
-
-    // ==================== 2. PHOTO & IMAGE COMPRESS (ALAG MODE) ====================
-
-    private fun buildCompressOnlyUi(root: LinearLayout, dp: (Int) -> Int) {
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(20))
-        }
-
-        body.addView(TextView(this).apply {
-            text = "Photo & Image Compress (KB / MB)"
-            textSize = 14f
             setTextColor(0xFF0F172A.toInt())
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(
@@ -383,7 +264,134 @@ class PhotoStudioActivity : AppCompatActivity() {
         })
 
         ivTargetDoc = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(230)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)).apply {
+                bottomMargin = dp(10)
+            }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(0xFFFFFFFF.toInt())
+            setImageResource(android.R.drawable.ic_menu_gallery)
+        }
+        body.addView(ivTargetDoc)
+
+        val statusTv = TextView(this).apply {
+            text = "Size: -- (KB / MB)"
+            textSize = 13f
+            setTextColor(0xFF14532D.toInt())
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setBackgroundColor(0xFFDCFCE7.toInt())
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        tvCompressStatus = statusTv
+        body.addView(statusTv)
+
+        body.addView(makeCleanButton(
+            "☀ Make Photo Background White",
+            0xFF0F766E.toInt(),
+            0xFFFFFFFF.toInt(),
+            12.5f,
+            dp
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
+                bottomMargin = dp(10)
+            }
+            setOnClickListener { makeBackgroundWhite() }
+        })
+
+        // Name ऊपर और DOB नाम के नीचे
+        etCandidateName = styleInputField(
+            EditText(this).apply {
+                hint = "1. Name (Upar Line, e.g. RAHUL KUMAR)"
+                textSize = 13.5f
+                setTextColor(0xFF0F172A.toInt())
+                setHintTextColor(0xFF64748B.toInt())
+                setBackgroundColor(0xFFFFFFFF.toInt())
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            }
+        )
+        body.addView(etCandidateName)
+
+        etDobText = styleInputField(
+            EditText(this).apply {
+                hint = "2. DOB / Date (Name ke Niche, e.g. 05-07-2026)"
+                textSize = 13.5f
+                setTextColor(0xFF0F172A.toInt())
+                setHintTextColor(0xFF64748B.toInt())
+                setBackgroundColor(0xFFFFFFFF.toInt())
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+            }
+        )
+        body.addView(etDobText)
+
+        body.addView(makeCleanButton(
+            "✓ Apply Bold Name & DOB on White Plate",
+            0xFF1E3A8A.toInt(),
+            0xFFFFFFFF.toInt(),
+            12.5f,
+            dp
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
+                bottomMargin = dp(12)
+            }
+            setOnClickListener { buildPassportPhotoWithWhitePlate() }
+        })
+
+        addCustomSizeAndOkBox(body, dp)
+        addSaveAndShareButtons(body, dp, "ExamPhoto")
+
+        scroll.addView(body)
+        root.addView(scroll)
+    }
+
+    // ==================== 2. PHOTO & IMAGE COMPRESS (CUSTOM KB / MB + OK) ====================
+
+    private fun buildCompressUi(root: LinearLayout, dp: (Int) -> Int) {
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(22))
+        }
+
+        body.addView(TextView(this).apply {
+            text = "Photo & Image Compress (Enter KB or MB & Tap OK)"
+            textSize = 13.5f
+            setTextColor(0xFF0F172A.toInt())
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        })
+
+        body.addView(makeCleanButton(
+            "📷  Select Photo (Camera / Gallery)",
+            0xFFEA580C.toInt(),
+            0xFFFFFFFF.toInt(),
+            13.5f,
+            dp
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                bottomMargin = dp(10)
+            }
+            setOnClickListener { showDocumentSourceDialog() }
+        })
+
+        ivTargetDoc = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(240)).apply {
                 bottomMargin = dp(10)
             }
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -408,111 +416,81 @@ class PhotoStudioActivity : AppCompatActivity() {
         tvCompressStatus = statusTv
         body.addView(statusTv)
 
-        val presetRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        body.addView(makeCleanButton(
+            "☀ Make Photo Background White",
+            0xFF0F766E.toInt(),
+            0xFFFFFFFF.toInt(),
+            12.5f,
+            dp
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
+                bottomMargin = dp(12)
+            }
+            setOnClickListener { makeBackgroundWhite() }
+        })
+
+        addCustomSizeAndOkBox(body, dp)
+        addSaveAndShareButtons(body, dp, "Compressed")
+
+        scroll.addView(body)
+        root.addView(scroll)
+    }
+
+    private fun addCustomSizeAndOkBox(body: LinearLayout, dp: (Int) -> Int) {
+        body.addView(TextView(this).apply {
+            text = "Kitna KB ya MB chahiye likhen (e.g. 50, 150 KB, 1 MB) aur OK dabayen:"
+            textSize = 12.5f
+            setTextColor(0xFF0F172A.toInt())
+            setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
-        }
+            ).apply { bottomMargin = dp(6) }
+        })
 
-        val targets = listOf(20, 50, 100, 200)
-        targets.forEachIndexed { idx, targetKb ->
-            presetRow.addView(makeCleanButton("${targetKb} KB", 0xFF334155.toInt(), 0xFFFFFFFF.toInt(), 11.5f, dp).apply {
-                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
-                    if (idx < targets.lastIndex) marginEnd = dp(5)
-                }
-                setOnClickListener { compressToExactTargetKb(targetKb) }
-            })
-        }
-        body.addView(presetRow)
-
-        val customKbRow = LinearLayout(this).apply {
+        val sizeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
+            ).apply { bottomMargin = dp(14) }
         }
 
-        etCustomKb = styleInputField(
+        etTargetSizeInput = styleInputField(
             EditText(this).apply {
-                hint = "Custom KB (e.g. 45)"
-                inputType = InputType.TYPE_CLASS_NUMBER
-                textSize = 13.5f
+                hint = "Likhen (e.g. 50 KB ya 1 MB)"
+                inputType = InputType.TYPE_CLASS_TEXT
+                textSize = 14f
                 setTextColor(0xFF0F172A.toInt())
                 setHintTextColor(0xFF64748B.toInt())
                 setBackgroundColor(0xFFFFFFFF.toInt())
-                setPadding(dp(12), dp(9), dp(12), dp(9))
-                layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) }
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                        val kbVal = s?.toString()?.trim()?.toIntOrNull()
-                        if (kbVal != null && kbVal > 0 && baseBitmap != null) {
-                            tvCompressStatus?.text =
-                                "Original: ${formatSizeKbOrMb(originalSizeKb)}  →  Target: ${formatSizeKbOrMb(kbVal)}"
-                        }
-                    }
-                    override fun afterTextChanged(s: Editable?) {}
-                })
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                    marginEnd = dp(8)
+                }
             }
         )
 
-        val btnApplyCustomKb = makeCleanButton("Set KB", 0xFF059669.toInt(), 0xFFFFFFFF.toInt(), 12f, dp).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(76), dp(42)).apply { marginEnd = dp(6) }
+        val btnOk = makeCleanButton("OK", 0xFF14532D.toInt(), 0xFFFFFFFF.toInt(), 13.5f, dp).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(84), dp(46))
             setOnClickListener {
-                val kbVal = etCustomKb.text.toString().trim().toIntOrNull()?.coerceAtLeast(5)
-                if (kbVal != null) {
-                    compressToExactTargetKb(kbVal)
+                val targetKb = parseTargetKbFromText(etTargetSizeInput.text.toString())
+                if (targetKb != null) {
+                    compressToExactTargetKb(targetKb)
                 } else {
-                    Toast.makeText(this@PhotoStudioActivity, "Enter KB number", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this@PhotoStudioActivity,
+                        "Sahi KB ya MB likhen (jaise 50 ya 1 MB)",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         }
 
-        val btnOneMb = makeCleanButton("1 MB", 0xFF475569.toInt(), 0xFFFFFFFF.toInt(), 12f, dp).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(68), dp(42))
-            setOnClickListener { compressToExactTargetKb(1024) }
-        }
-
-        customKbRow.addView(etCustomKb)
-        customKbRow.addView(btnApplyCustomKb)
-        customKbRow.addView(btnOneMb)
-        body.addView(customKbRow)
-
-        body.addView(TextView(this).apply {
-            text = "Manual Quality Slider (Drag Left for Smaller KB / MB):"
-            textSize = 12f
-            setTextColor(0xFF475569.toInt())
-            setPadding(0, 0, 0, dp(4))
-        })
-
-        val sbQuality = SeekBar(this).apply {
-            max = 95
-            progress = 55
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(14) }
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (baseBitmap != null) {
-                        recalculateCompressedPreview(progress.coerceIn(10, 95))
-                    }
-                }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-            })
-        }
-        sbQualityRef = sbQuality
-        body.addView(sbQuality)
-
-        addSaveAndShareButtons(body, dp, "Compressed")
-
-        scroll.addView(body)
-        root.addView(scroll)
+        sizeRow.addView(etTargetSizeInput)
+        sizeRow.addView(btnOk)
+        body.addView(sizeRow)
     }
 
     private fun addSaveAndShareButtons(body: LinearLayout, dp: (Int) -> Int, fallbackName: String) {
@@ -566,12 +544,81 @@ class PhotoStudioActivity : AppCompatActivity() {
         body.addView(actionRow)
     }
 
-    // ==================== PASSPORT SIZE + WHITE PLATE LOGIC ====================
+    // ==================== WHITE BACKGROUND + PASSPORT PLATE + COMPRESSION ====================
+
+    private fun makeBackgroundWhite() {
+        val src = baseBitmap ?: run {
+            Toast.makeText(this, "Please select a photo first", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return
+
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val visited = BooleanArray(w * h)
+        val queue = IntArray(w * h)
+        var head = 0
+        var tail = 0
+
+        fun isLightOrBgCandidate(c: Int): Boolean {
+            val r = Color.red(c)
+            val g = Color.green(c)
+            val b = Color.blue(c)
+            val maxCh = max(r, max(g, b))
+            val minCh = min(r, min(g, b))
+            val saturation = maxCh - minCh
+            return maxCh >= 135 && saturation <= 55
+        }
+
+        fun enqueueIfBg(x: Int, y: Int) {
+            if (x < 0 || x >= w || y < 0 || y >= h) return
+            val idx = y * w + x
+            if (!visited[idx] && isLightOrBgCandidate(pixels[idx])) {
+                visited[idx] = true
+                queue[tail++] = idx
+            }
+        }
+
+        for (x in 0 until w) {
+            enqueueIfBg(x, 0)
+            enqueueIfBg(x, h - 1)
+        }
+        for (y in 0 until h) {
+            enqueueIfBg(0, y)
+            enqueueIfBg(w - 1, y)
+        }
+
+        while (head < tail) {
+            val idx = queue[head++]
+            val cx = idx % w
+            val cy = idx / w
+            pixels[idx] = Color.WHITE
+
+            enqueueIfBg(cx + 1, cy)
+            enqueueIfBg(cx - 1, cy)
+            enqueueIfBg(cx, cy + 1)
+            enqueueIfBg(cx, cy - 1)
+        }
+
+        val whiteBgBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, w, 0, 0, w, h)
+        }
+
+        val baos = ByteArrayOutputStream()
+        whiteBgBmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
+        originalSizeKb = (baos.size() / 1024).coerceAtLeast(1)
+
+        setLoadedBitmap(whiteBgBmp)
+        Toast.makeText(this, "Background made white!", Toast.LENGTH_SHORT).show()
+    }
 
     /**
-     * मानक पासपोर्ट साइज़ अनुपात (3.5 : 4.5 -> 420x540 px) में फ़ोटो रखता है।
-     * ऊपर की फ़ोटो से छेड़छाड़ किए बिना (FIT_CENTER) सफ़ेद बैकग्राउंड पर रखी जाती है,
-     * और नीचे एक साफ़ सफ़ेद प्लेट (White Plate) लगाकर Name (ऊपर) व DOB (नीचे) हाईलाइट किया जाता है।
+     * पासपोर्ट अनुपात (3.5 : 4.5 -> 420x540) में फ़ोटो रखता है (ऊपर की फ़ोटो से छेड़छाड़ नहीं),
+     * और ठीक नीचे सफ़ेद पट्टी (White Plate) पर बोल्ड Name (ऊपर) व DOB / Date (नीचे) लिखता है।
      */
     private fun buildPassportPhotoWithWhitePlate() {
         val src = baseBitmap ?: run {
@@ -579,34 +626,25 @@ class PhotoStudioActivity : AppCompatActivity() {
             return
         }
 
-        val nameVal = etCandidateName.text.toString().trim()
-        val dobRaw = etDobText.text.toString().trim()
-        val dobVal = if (dobRaw.isEmpty()) {
-            ""
-        } else if (dobRaw.startsWith("DOB", ignoreCase = true)) {
-            dobRaw
-        } else {
-            "DOB: $dobRaw"
-        }
+        val nameVal = etCandidateName.text.toString().trim().uppercase(Locale.getDefault())
+        val dobVal = etDobText.text.toString().trim()
 
         val passportWidth = 420
-        val passportPhotoHeight = 540 // 3.5 : 4.5 standard passport ratio
+        val passportPhotoHeight = 540
         val hasName = nameVal.isNotEmpty()
         val hasDob = dobVal.isNotEmpty()
         val plateHeight = when {
-            hasName && hasDob -> 112
-            hasName || hasDob -> 74
+            hasName && hasDob -> 116
+            hasName || hasDob -> 76
             else -> 0
         }
 
         val totalHeight = passportPhotoHeight + plateHeight
         val outBmp = Bitmap.createBitmap(passportWidth, totalHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(outBmp)
-
-        // पूरा कैनवास सफ़ेद (ताकि पासपोर्ट फ़ोटो व नीचे की प्लेट दोनों साफ़ व एकसार रहें)
         canvas.drawColor(Color.WHITE)
 
-        // ऊपर की फ़ोटो को बिना काटे / छेड़े पासपोर्ट साइज़ बॉक्स (420x540) में फिट करना
+        // ऊपर की पासपोर्ट फ़ोटो को बिना काटे / छेड़े फिट करना
         val photoBox = RectF(0f, 0f, passportWidth.toFloat(), passportPhotoHeight.toFloat())
         val srcRatio = src.width.toFloat() / src.height.coerceAtLeast(1).toFloat()
         val boxRatio = photoBox.width() / photoBox.height()
@@ -627,56 +665,46 @@ class PhotoStudioActivity : AppCompatActivity() {
         val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(src, null, destPhotoRect, bmpPaint)
 
-        // नीचे सफ़ेद प्लेट (White Plate) अलग से बनाना और बॉर्डर से हाईलाइट करना
+        // नीचे वाइट बैकग्राउंड प्लेट पर बोल्ड नाम और DOB
         if (plateHeight > 0) {
             val plateTop = passportPhotoHeight.toFloat()
             val plateBottom = totalHeight.toFloat()
-            val plateRect = RectF(0f, plateTop, passportWidth.toFloat(), plateBottom)
 
-            val whitePlatePaint = Paint().apply {
+            canvas.drawRect(0f, plateTop, passportWidth.toFloat(), plateBottom, Paint().apply {
                 color = Color.WHITE
                 style = Paint.Style.FILL
-            }
-            canvas.drawRect(plateRect, whitePlatePaint)
+            })
 
-            val plateBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF0F172A.toInt()
-                style = Paint.Style.STROKE
-                strokeWidth = 3f
-            }
-            canvas.drawRect(
-                1.5f,
-                plateTop + 1.5f,
-                passportWidth - 1.5f,
-                plateBottom - 1.5f,
-                plateBorderPaint
+            canvas.drawLine(
+                0f,
+                plateTop,
+                passportWidth.toFloat(),
+                plateTop,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFF0F172A.toInt()
+                    strokeWidth = 2.5f
+                }
             )
 
-            val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val boldTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.BLACK
-                textSize = 27f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-            }
-            val dobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF0F172A.toInt()
-                textSize = 24f
+                textSize = 30f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
 
             val centerX = passportWidth / 2f
             if (hasName && hasDob) {
-                val topLineY = plateTop + (plateHeight * 0.34f) - ((namePaint.descent() + namePaint.ascent()) / 2f)
-                val bottomLineY = plateTop + (plateHeight * 0.74f) - ((dobPaint.descent() + dobPaint.ascent()) / 2f)
-                canvas.drawText(nameVal, centerX, topLineY, namePaint)
-                canvas.drawText(dobVal, centerX, bottomLineY, dobPaint)
+                val topLineY = plateTop + (plateHeight * 0.33f) - ((boldTextPaint.descent() + boldTextPaint.ascent()) / 2f)
+                val bottomLineY = plateTop + (plateHeight * 0.73f) - ((boldTextPaint.descent() + boldTextPaint.ascent()) / 2f)
+                canvas.drawText(nameVal, centerX, topLineY, boldTextPaint)
+                canvas.drawText(dobVal, centerX, bottomLineY, boldTextPaint)
             } else if (hasName) {
-                val singleY = plateTop + (plateHeight / 2f) - ((namePaint.descent() + namePaint.ascent()) / 2f)
-                canvas.drawText(nameVal, centerX, singleY, namePaint)
+                val singleY = plateTop + (plateHeight / 2f) - ((boldTextPaint.descent() + boldTextPaint.ascent()) / 2f)
+                canvas.drawText(nameVal, centerX, singleY, boldTextPaint)
             } else {
-                val singleY = plateTop + (plateHeight / 2f) - ((dobPaint.descent() + dobPaint.ascent()) / 2f)
-                canvas.drawText(dobVal, centerX, singleY, dobPaint)
+                val singleY = plateTop + (plateHeight / 2f) - ((boldTextPaint.descent() + boldTextPaint.ascent()) / 2f)
+                canvas.drawText(dobVal, centerX, singleY, boldTextPaint)
             }
         }
 
@@ -685,18 +713,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         originalSizeKb = (baos.size() / 1024).coerceAtLeast(1)
 
         setLoadedBitmap(outBmp)
-        Toast.makeText(this, "Passport size + White Name/DOB plate ready!", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun recalculateCompressedPreview(quality: Int) {
-        val bmp = baseBitmap ?: return
-        val baos = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-        val bytes = baos.toByteArray()
-        compressedBytes = bytes
-        val newKb = (bytes.size / 1024).coerceAtLeast(1)
-        tvCompressStatus?.text =
-            "Original: ${formatSizeKbOrMb(originalSizeKb)}  →  New: ${formatSizeKbOrMb(newKb)} ($quality%)"
+        Toast.makeText(this, "Bold Name & DOB added on White Plate!", Toast.LENGTH_SHORT).show()
     }
 
     private fun compressToExactTargetKb(targetKb: Int) {
@@ -704,20 +721,18 @@ class PhotoStudioActivity : AppCompatActivity() {
             Toast.makeText(this, "Please select a photo first", Toast.LENGTH_SHORT).show()
             return
         }
+
         var working = bmp
         var bestBytes: ByteArray? = null
-        var bestQuality = 50
 
-        for (scaleStep in 0..4) {
-            for (q in 90 downTo 15 step 5) {
+        for (scaleStep in 0..5) {
+            for (q in 92 downTo 15 step 5) {
                 val baos = ByteArrayOutputStream()
                 working.compress(Bitmap.CompressFormat.JPEG, q, baos)
                 val arr = baos.toByteArray()
                 bestBytes = arr
-                bestQuality = q
                 if (arr.size / 1024 <= targetKb) {
                     compressedBytes = arr
-                    sbQualityRef?.progress = bestQuality
                     val finalKb = (arr.size / 1024).coerceAtLeast(1)
                     tvCompressStatus?.text =
                         "Original: ${formatSizeKbOrMb(originalSizeKb)}  →  New: ${formatSizeKbOrMb(finalKb)}"
@@ -725,8 +740,8 @@ class PhotoStudioActivity : AppCompatActivity() {
                     return
                 }
             }
-            val nextW = (working.width * 0.72f).toInt().coerceAtLeast(240)
-            val nextH = (working.height * 0.72f).toInt().coerceAtLeast(240)
+            val nextW = (working.width * 0.72f).toInt().coerceAtLeast(220)
+            val nextH = (working.height * 0.72f).toInt().coerceAtLeast(220)
             working = Bitmap.createScaledBitmap(working, nextW, nextH, true)
         }
 
@@ -831,8 +846,13 @@ class PhotoStudioActivity : AppCompatActivity() {
     private fun setLoadedBitmap(bmp: Bitmap) {
         baseBitmap = bmp
         ivTargetDoc.setImageBitmap(bmp)
-        val q = sbQualityRef?.progress?.coerceIn(10, 95) ?: 55
-        recalculateCompressedPreview(q)
+        val baos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+        val arr = baos.toByteArray()
+        compressedBytes = arr
+        val currentKb = (arr.size / 1024).coerceAtLeast(1)
+        tvCompressStatus?.text =
+            "Original: ${formatSizeKbOrMb(originalSizeKb)}  →  Current: ${formatSizeKbOrMb(currentKb)}"
     }
 
     private fun sanitizeSimple(raw: String, fallback: String): String {
