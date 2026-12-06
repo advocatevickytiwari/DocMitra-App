@@ -8,8 +8,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -45,8 +43,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
-import kotlin.math.max
-import kotlin.math.min
 
 class PhotoStudioActivity : AppCompatActivity() {
 
@@ -350,22 +346,9 @@ class PhotoStudioActivity : AppCompatActivity() {
             dp
         ).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
-                bottomMargin = dp(8)
-            }
-            setOnClickListener { showDocumentSourceDialog() }
-        })
-
-        body.addView(makeCleanButton(
-            "✨ Scanner Clarity & Deblur Words",
-            0xFF0F766E.toInt(),
-            0xFFFFFFFF.toInt(),
-            12.5f,
-            dp
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
                 bottomMargin = dp(10)
             }
-            setOnClickListener { enhanceDocumentScanQuality() }
+            setOnClickListener { showDocumentSourceDialog() }
         })
 
         ivTargetDoc = ImageView(this).apply {
@@ -446,7 +429,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         root.addView(scroll)
     }
 
-    // ==================== 2. PHOTO & IMAGE COMPRESS + SCANNER CLARITY ====================
+    // ==================== 2. PHOTO & IMAGE COMPRESS (SIRF COMPRESS) ====================
 
     private fun buildCompressOnlyUi(root: LinearLayout, dp: (Int) -> Int) {
         val scroll = ScrollView(this).apply {
@@ -461,7 +444,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         activeBodyView = body
 
         body.addView(TextView(this).apply {
-            text = "Photo & Image Compress + Scanner Clarity"
+            text = "Photo & Image Compress"
             textSize = 14f
             setTextColor(0xFF0F172A.toInt())
             setTypeface(null, Typeface.BOLD)
@@ -479,22 +462,9 @@ class PhotoStudioActivity : AppCompatActivity() {
             dp
         ).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
-                bottomMargin = dp(8)
-            }
-            setOnClickListener { showDocumentSourceDialog() }
-        })
-
-        body.addView(makeCleanButton(
-            "✨ Scanner Clarity & Deblur Words",
-            0xFF0F766E.toInt(),
-            0xFFFFFFFF.toInt(),
-            12.5f,
-            dp
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
                 bottomMargin = dp(10)
             }
-            setOnClickListener { enhanceDocumentScanQuality() }
+            setOnClickListener { showDocumentSourceDialog() }
         })
 
         ivTargetDoc = ImageView(this).apply {
@@ -646,129 +616,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         body.addView(actionRow)
     }
 
-    // ==================== SCANNER CLARITY / DEBLUR + PASSPORT + COMPRESS ====================
-
-    /**
-     * स्कैनर जैसी साफ़ क्वालिटी और धुंधले (blur) शब्दों को उभारने के लिए:
-     * 1. कॉन्ट्रास्ट व हल्की ब्राइटनेस से बैकग्राउंड को साफ़ करता है
-     * 2. 3x3 Sharpen कर्नेल से टेक्स्ट/अक्षरों के किनारों को crisp बनाता है
-     */
-    private fun enhanceDocumentScanQuality() {
-        val src = baseBitmap ?: run {
-            Toast.makeText(this, "Please select a photo first", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (isProcessing) {
-            Toast.makeText(this, "Processing, please wait...", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        isProcessing = true
-        workerExec.execute {
-            try {
-                val w = src.width
-                val h = src.height
-
-                // स्टेप 1: कॉन्ट्रास्ट + ब्राइटनेस से स्कैन जैसी सफ़ाई
-                val contrast = 1.28f
-                val brightness = 10f
-                val translate = (-0.5f * contrast + 0.5f) * 255f + brightness
-                val cm = ColorMatrix(
-                    floatArrayOf(
-                        contrast, 0f, 0f, 0f, translate,
-                        0f, contrast, 0f, 0f, translate,
-                        0f, 0f, contrast, 0f, translate,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-                val boostedBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                val c1 = Canvas(boostedBmp)
-                c1.drawBitmap(src, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    colorFilter = ColorMatrixColorFilter(cm)
-                })
-
-                // स्टेप 2: ब्लर अक्षरों को शार्प करने के लिए 3x3 Sharpen Kernel
-                val sharpBmp = sharpenBitmap(boostedBmp, strength = 1.45f)
-                if (sharpBmp !== boostedBmp && !boostedBmp.isRecycled) {
-                    boostedBmp.recycle()
-                }
-
-                val baos = ByteArrayOutputStream()
-                sharpBmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
-                val newOrigKb = (baos.size() / 1024).coerceAtLeast(1)
-
-                runOnUiThread {
-                    isProcessing = false
-                    if (!isFinishing && !isDestroyed) {
-                        originalSizeKb = newOrigKb
-                        replaceBaseBitmap(sharpBmp)
-                        Toast.makeText(this, "Scanner clarity & text sharpness applied!", Toast.LENGTH_SHORT).show()
-                    } else {
-                        sharpBmp.recycle()
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    isProcessing = false
-                    Toast.makeText(this, "Enhance error: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
-    private fun sharpenBitmap(src: Bitmap, strength: Float = 1.35f): Bitmap {
-        val w = src.width
-        val h = src.height
-        if (w < 3 || h < 3) return src.copy(Bitmap.Config.ARGB_8888, false) ?: src
-
-        val inPixels = IntArray(w * h)
-        val outPixels = IntArray(w * h)
-        src.getPixels(inPixels, 0, w, 0, 0, w, h)
-
-        // Unsharp-style 3x3 kernel: center = 1 + 4*strength, neighbors = -strength
-        val centerWeight = 1f + 4f * strength
-        val edgeWeight = -strength
-
-        for (y in 0 until h) {
-            val yUp = max(0, y - 1)
-            val yDown = min(h - 1, y + 1)
-            val rowOffset = y * w
-            val upOffset = yUp * w
-            val downOffset = yDown * w
-
-            for (x in 0 until w) {
-                val xLeft = max(0, x - 1)
-                val xRight = min(w - 1, x + 1)
-
-                val c = inPixels[rowOffset + x]
-                val u = inPixels[upOffset + x]
-                val d = inPixels[downOffset + x]
-                val l = inPixels[rowOffset + xLeft]
-                val r = inPixels[rowOffset + xRight]
-
-                val red = (
-                    centerWeight * Color.red(c) +
-                        edgeWeight * (Color.red(u) + Color.red(d) + Color.red(l) + Color.red(r))
-                    ).toInt().coerceIn(0, 255)
-
-                val green = (
-                    centerWeight * Color.green(c) +
-                        edgeWeight * (Color.green(u) + Color.green(d) + Color.green(l) + Color.green(r))
-                    ).toInt().coerceIn(0, 255)
-
-                val blue = (
-                    centerWeight * Color.blue(c) +
-                        edgeWeight * (Color.blue(u) + Color.blue(d) + Color.blue(l) + Color.blue(r))
-                    ).toInt().coerceIn(0, 255)
-
-                outPixels[rowOffset + x] = Color.rgb(red, green, blue)
-            }
-        }
-
-        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
-            setPixels(outPixels, 0, w, 0, 0, w, h)
-        }
-    }
+    // ==================== PASSPORT PLATE & COMPRESSION LOGIC ====================
 
     private fun autoFitTextSize(paint: Paint, text: String, maxWidth: Float, maxSize: Float, minSize: Float) {
         var size = maxSize
