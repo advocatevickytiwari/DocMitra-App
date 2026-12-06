@@ -216,27 +216,26 @@ class PhotoStudioActivity : AppCompatActivity() {
 
     private fun installKeyboardScrollWatcher(rootView: View) {
         val listener = ViewTreeObserver.OnGlobalLayoutListener {
-            val sv = activeScrollView ?: return@OnGlobalLayoutListener
             val focused = currentFocus as? EditText ?: return@OnGlobalLayoutListener
             if (focused.parent == null) return@OnGlobalLayoutListener
-            sv.post {
-                val targetY = (focused.bottom - sv.height / 2).coerceAtLeast(0)
-                sv.smoothScrollTo(0, targetY)
-            }
+            scrollFocusedFieldIntoView(focused, 120L)
         }
         globalLayoutListener = listener
         rootView.viewTreeObserver.addOnGlobalLayoutListener(listener)
     }
 
-    private fun scrollFocusedFieldIntoView(field: View) {
+    private fun scrollFocusedFieldIntoView(field: View, delayMs: Long = 220L) {
         val sv = activeScrollView ?: return
         val body = activeBodyView ?: return
         field.postDelayed({
             if (isFinishing || isDestroyed) return@postDelayed
-            val offsetInBody = field.top
-            val desiredScroll = (offsetInBody - sv.height / 3).coerceIn(0, (body.height - sv.height).coerceAtLeast(0))
+            val anchorView: View = (field.parent as? LinearLayout)
+                ?.takeIf { it !== body && it.orientation == LinearLayout.HORIZONTAL }
+                ?: field
+            val targetBottom = anchorView.bottom + (resources.displayMetrics.density * 24).toInt()
+            val desiredScroll = (targetBottom - sv.height).coerceIn(0, (body.height - sv.height).coerceAtLeast(0))
             sv.smoothScrollTo(0, desiredScroll)
-        }, 200)
+        }, delayMs)
     }
 
     private fun styleInputField(editText: EditText, cursorColor: Int = 0xFF1E3A8A.toInt()): EditText {
@@ -249,10 +248,10 @@ class PhotoStudioActivity : AppCompatActivity() {
                 textCursorDrawable = ColorDrawable(cursorColor)
             }
             setOnFocusChangeListener { v, hasFocus ->
-                if (hasFocus) scrollFocusedFieldIntoView(v)
+                if (hasFocus) scrollFocusedFieldIntoView(v, 220L)
             }
             setOnClickListener { v ->
-                scrollFocusedFieldIntoView(v)
+                scrollFocusedFieldIntoView(v, 220L)
             }
         }
     }
@@ -313,7 +312,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(220))
+            setPadding(dp(14), dp(12), dp(14), dp(280))
         }
         activeScrollView = scroll
         activeBodyView = body
@@ -429,7 +428,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(220))
+            setPadding(dp(14), dp(12), dp(14), dp(280))
         }
         activeScrollView = scroll
         activeBodyView = body
@@ -682,17 +681,6 @@ class PhotoStudioActivity : AppCompatActivity() {
                         color = Color.WHITE
                         style = Paint.Style.FILL
                     })
-
-                    canvas.drawLine(
-                        0f,
-                        plateTop,
-                        passportWidth.toFloat(),
-                        plateTop,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = 0xFF0F172A.toInt()
-                            strokeWidth = 2.5f
-                        }
-                    )
 
                     val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = Color.BLACK
