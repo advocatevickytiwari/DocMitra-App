@@ -39,8 +39,6 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.max
-import kotlin.math.min
 
 class PhotoStudioActivity : AppCompatActivity() {
 
@@ -163,7 +161,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         if (isExamMode) {
             buildExamPhotoUi(root, dp)
         } else {
-            buildCompressUi(root, dp)
+            buildCompressOnlyUi(root, dp)
         }
 
         setContentView(root)
@@ -228,7 +226,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== 1. EXAM PHOTO (PASSPORT + WHITE BG + BOLD NAME & DOB) ====================
+    // ==================== 1. EXAM PHOTO (PASSPORT + WHITE PLATE BOLD NAME & DOB) ====================
 
     private fun buildExamPhotoUi(root: LinearLayout, dp: (Int) -> Int) {
         val scroll = ScrollView(this).apply {
@@ -289,20 +287,6 @@ class PhotoStudioActivity : AppCompatActivity() {
         tvCompressStatus = statusTv
         body.addView(statusTv)
 
-        body.addView(makeCleanButton(
-            "☀ Make Photo Background White",
-            0xFF0F766E.toInt(),
-            0xFFFFFFFF.toInt(),
-            12.5f,
-            dp
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
-                bottomMargin = dp(10)
-            }
-            setOnClickListener { makeBackgroundWhite() }
-        })
-
-        // Name ऊपर और DOB नाम के नीचे
         etCandidateName = styleInputField(
             EditText(this).apply {
                 hint = "1. Name (Upar Line, e.g. RAHUL KUMAR)"
@@ -355,9 +339,9 @@ class PhotoStudioActivity : AppCompatActivity() {
         root.addView(scroll)
     }
 
-    // ==================== 2. PHOTO & IMAGE COMPRESS (CUSTOM KB / MB + OK) ====================
+    // ==================== 2. PHOTO & IMAGE COMPRESS (SIRF COMPRESS) ====================
 
-    private fun buildCompressUi(root: LinearLayout, dp: (Int) -> Int) {
+    private fun buildCompressOnlyUi(root: LinearLayout, dp: (Int) -> Int) {
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
@@ -367,8 +351,8 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
 
         body.addView(TextView(this).apply {
-            text = "Photo & Image Compress (Enter KB or MB & Tap OK)"
-            textSize = 13.5f
+            text = "Photo & Image Compress"
+            textSize = 14f
             setTextColor(0xFF0F172A.toInt())
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(
@@ -411,23 +395,10 @@ class PhotoStudioActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
+            ).apply { bottomMargin = dp(12) }
         }
         tvCompressStatus = statusTv
         body.addView(statusTv)
-
-        body.addView(makeCleanButton(
-            "☀ Make Photo Background White",
-            0xFF0F766E.toInt(),
-            0xFFFFFFFF.toInt(),
-            12.5f,
-            dp
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
-                bottomMargin = dp(12)
-            }
-            setOnClickListener { makeBackgroundWhite() }
-        })
 
         addCustomSizeAndOkBox(body, dp)
         addSaveAndShareButtons(body, dp, "Compressed")
@@ -544,82 +515,8 @@ class PhotoStudioActivity : AppCompatActivity() {
         body.addView(actionRow)
     }
 
-    // ==================== WHITE BACKGROUND + PASSPORT PLATE + COMPRESSION ====================
+    // ==================== PASSPORT PLATE & COMPRESSION LOGIC ====================
 
-    private fun makeBackgroundWhite() {
-        val src = baseBitmap ?: run {
-            Toast.makeText(this, "Please select a photo first", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val w = src.width
-        val h = src.height
-        if (w <= 0 || h <= 0) return
-
-        val pixels = IntArray(w * h)
-        src.getPixels(pixels, 0, w, 0, 0, w, h)
-
-        val visited = BooleanArray(w * h)
-        val queue = IntArray(w * h)
-        var head = 0
-        var tail = 0
-
-        fun isLightOrBgCandidate(c: Int): Boolean {
-            val r = Color.red(c)
-            val g = Color.green(c)
-            val b = Color.blue(c)
-            val maxCh = max(r, max(g, b))
-            val minCh = min(r, min(g, b))
-            val saturation = maxCh - minCh
-            return maxCh >= 135 && saturation <= 55
-        }
-
-        fun enqueueIfBg(x: Int, y: Int) {
-            if (x < 0 || x >= w || y < 0 || y >= h) return
-            val idx = y * w + x
-            if (!visited[idx] && isLightOrBgCandidate(pixels[idx])) {
-                visited[idx] = true
-                queue[tail++] = idx
-            }
-        }
-
-        for (x in 0 until w) {
-            enqueueIfBg(x, 0)
-            enqueueIfBg(x, h - 1)
-        }
-        for (y in 0 until h) {
-            enqueueIfBg(0, y)
-            enqueueIfBg(w - 1, y)
-        }
-
-        while (head < tail) {
-            val idx = queue[head++]
-            val cx = idx % w
-            val cy = idx / w
-            pixels[idx] = Color.WHITE
-
-            enqueueIfBg(cx + 1, cy)
-            enqueueIfBg(cx - 1, cy)
-            enqueueIfBg(cx, cy + 1)
-            enqueueIfBg(cx, cy - 1)
-        }
-
-        val whiteBgBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
-            setPixels(pixels, 0, w, 0, 0, w, h)
-        }
-
-        val baos = ByteArrayOutputStream()
-        whiteBgBmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
-        originalSizeKb = (baos.size() / 1024).coerceAtLeast(1)
-
-        setLoadedBitmap(whiteBgBmp)
-        Toast.makeText(this, "Background made white!", Toast.LENGTH_SHORT).show()
-    }
-
-    /**
-     * पासपोर्ट अनुपात (3.5 : 4.5 -> 420x540) में फ़ोटो रखता है (ऊपर की फ़ोटो से छेड़छाड़ नहीं),
-     * और ठीक नीचे सफ़ेद पट्टी (White Plate) पर बोल्ड Name (ऊपर) व DOB / Date (नीचे) लिखता है।
-     */
     private fun buildPassportPhotoWithWhitePlate() {
         val src = baseBitmap ?: run {
             Toast.makeText(this, "Please select a photo first", Toast.LENGTH_SHORT).show()
@@ -644,7 +541,6 @@ class PhotoStudioActivity : AppCompatActivity() {
         val canvas = Canvas(outBmp)
         canvas.drawColor(Color.WHITE)
 
-        // ऊपर की पासपोर्ट फ़ोटो को बिना काटे / छेड़े फिट करना
         val photoBox = RectF(0f, 0f, passportWidth.toFloat(), passportPhotoHeight.toFloat())
         val srcRatio = src.width.toFloat() / src.height.coerceAtLeast(1).toFloat()
         val boxRatio = photoBox.width() / photoBox.height()
@@ -665,7 +561,6 @@ class PhotoStudioActivity : AppCompatActivity() {
         val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(src, null, destPhotoRect, bmpPaint)
 
-        // नीचे वाइट बैकग्राउंड प्लेट पर बोल्ड नाम और DOB
         if (plateHeight > 0) {
             val plateTop = passportPhotoHeight.toFloat()
             val plateBottom = totalHeight.toFloat()
