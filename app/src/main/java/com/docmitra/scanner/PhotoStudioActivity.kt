@@ -9,6 +9,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -97,6 +98,10 @@ class PhotoStudioActivity : AppCompatActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
+        window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+        )
 
         mode = intent.getStringExtra("MODE") ?: "COMPRESS"
         val isExamMode = mode == "EXAM_PHOTO"
@@ -176,6 +181,18 @@ class PhotoStudioActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 textCursorDrawable = ColorDrawable(cursorColor)
             }
+            setOnFocusChangeListener { v, hasFocus ->
+                if (hasFocus) {
+                    v.postDelayed({
+                        v.requestRectangleOnScreen(Rect(0, 0, v.width, v.height + 160), false)
+                    }, 220)
+                }
+            }
+            setOnClickListener { v ->
+                v.postDelayed({
+                    v.requestRectangleOnScreen(Rect(0, 0, v.width, v.height + 160), false)
+                }, 220)
+            }
         }
     }
 
@@ -230,11 +247,12 @@ class PhotoStudioActivity : AppCompatActivity() {
 
     private fun buildExamPhotoUi(root: LinearLayout, dp: (Int) -> Int) {
         val scroll = ScrollView(this).apply {
+            isFillViewport = true
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(22))
+            setPadding(dp(14), dp(12), dp(14), dp(180))
         }
 
         body.addView(TextView(this).apply {
@@ -262,7 +280,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         })
 
         ivTargetDoc = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(240)).apply {
                 bottomMargin = dp(10)
             }
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -343,11 +361,12 @@ class PhotoStudioActivity : AppCompatActivity() {
 
     private fun buildCompressOnlyUi(root: LinearLayout, dp: (Int) -> Int) {
         val scroll = ScrollView(this).apply {
+            isFillViewport = true
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(22))
+            setPadding(dp(14), dp(12), dp(14), dp(180))
         }
 
         body.addView(TextView(this).apply {
@@ -375,7 +394,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         })
 
         ivTargetDoc = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(240)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)).apply {
                 bottomMargin = dp(10)
             }
             scaleType = ImageView.ScaleType.FIT_CENTER
