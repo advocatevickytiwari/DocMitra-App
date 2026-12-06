@@ -311,7 +311,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, PhotoStudioActivity::class.java).apply { putExtra("MODE", "EXAM_PHOTO") })
         }
         findViewById<MaterialCardView>(R.id.cardImgToPdf).setOnClickListener {
-            startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "IMG_TO_PDF") })
+            startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "SPLIT_PDF") })
         }
         findViewById<MaterialCardView>(R.id.cardIdMerger).setOnClickListener {
             startActivity(Intent(this, PdfIdStudioActivity::class.java).apply { putExtra("MODE", "ID_MERGE") })
@@ -330,7 +330,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvToolsHeading).text = if (isHindi) "सभी डॉक्यूमेंट और PDF टूल्स" else "ALL DOCUMENT & PDF TOOLS"
         findViewById<TextView>(R.id.tvTool1).text = if (isHindi) "फोटो साइज कम\nकरें (KB/MB)" else "Photo & Image\nCompress (KB/MB)"
         findViewById<TextView>(R.id.tvTool2).text = if (isHindi) "एग्जाम फोटो\nनाम / DOB" else "Exam Photo\nName / DOB"
-        findViewById<TextView>(R.id.tvTool3).text = if (isHindi) "फोटो से PDF\nबनाएं" else "Image to PDF\nMaker"
+        findViewById<TextView>(R.id.tvTool3).text = if (isHindi) "PDF स्प्लिट / एक्सट्रैक्ट\nऔर वॉल्ट" else "Split / Extract PDF\n& Vault"
         findViewById<TextView>(R.id.tvTool4).text = if (isHindi) "ID कार्ड फ्रंट\nव बैक मर्जर" else "ID Card Front\n& Back Merger"
         findViewById<TextView>(R.id.tvTool5).text = if (isHindi) "PDF कंप्रेस,\nमर्ज व लॉक" else "PDF Compress,\nMerge & Lock"
         findViewById<TextView>(R.id.tvTool6).text = if (isHindi) "मेरा ID वॉल्ट\n(फिंगरप्रिंट)" else "My ID Vault\n(Fingerprint)"
