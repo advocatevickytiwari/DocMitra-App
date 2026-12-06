@@ -9,6 +9,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
@@ -133,7 +134,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
 
         val stamp = SimpleDateFormat("ddMM_HHmm", Locale.getDefault()).format(Date())
-        val defaultTitle = if (isExamMode) "ExamPhoto_$stamp" else "Compress_$stamp"
+        val defaultTitle = if (isExamMode) "ExamPassport_$stamp" else "Compress_$stamp"
 
         etDocName = styleInputField(
             EditText(this).apply {
@@ -216,7 +217,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== 1. EXAM PHOTO NAME / DOB (ALAG MODE) ====================
+    // ==================== 1. EXAM PHOTO (PASSPORT SIZE + WHITE PLATE NAME & DOB) ====================
 
     private fun buildExamPhotoOnlyUi(root: LinearLayout, dp: (Int) -> Int) {
         val scroll = ScrollView(this).apply {
@@ -228,8 +229,8 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
 
         body.addView(TextView(this).apply {
-            text = "Exam Photo Name / DOB"
-            textSize = 14f
+            text = "Exam Photo (Passport Size 3.5×4.5 + White Name/DOB Plate)"
+            textSize = 13.5f
             setTextColor(0xFF0F172A.toInt())
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(
@@ -239,10 +240,10 @@ class PhotoStudioActivity : AppCompatActivity() {
         })
 
         body.addView(makeCleanButton(
-            "📷  Select Exam Photo (Camera / Gallery)",
+            "📷  Select Photo for Passport Size (Camera / Gallery)",
             0xFFEA580C.toInt(),
             0xFFFFFFFF.toInt(),
-            13.5f,
+            13f,
             dp
         ).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
@@ -252,7 +253,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         })
 
         ivTargetDoc = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(245)).apply {
                 bottomMargin = dp(10)
             }
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -262,8 +263,8 @@ class PhotoStudioActivity : AppCompatActivity() {
         body.addView(ivTargetDoc)
 
         val statusTv = TextView(this).apply {
-            text = "Size: -- (KB / MB)"
-            textSize = 13f
+            text = "Passport Size (3.5:4.5) • Size: -- (KB / MB)"
+            textSize = 12.5f
             setTextColor(0xFF14532D.toInt())
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -280,7 +281,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         // Name ऊपर और DOB नाम के नीचे
         etCandidateName = styleInputField(
             EditText(this).apply {
-                hint = "1. Candidate Name (Upar Line)"
+                hint = "1. Candidate Name (White Plate - Upar Line)"
                 textSize = 13.5f
                 setTextColor(0xFF0F172A.toInt())
                 setHintTextColor(0xFF64748B.toInt())
@@ -296,7 +297,7 @@ class PhotoStudioActivity : AppCompatActivity() {
 
         etDobText = styleInputField(
             EditText(this).apply {
-                hint = "2. DOB (Name ke Niche Line, e.g. 14/01/1994)"
+                hint = "2. DOB (White Plate - Name ke Niche, e.g. 14/01/1994)"
                 textSize = 13.5f
                 setTextColor(0xFF0F172A.toInt())
                 setHintTextColor(0xFF64748B.toInt())
@@ -311,16 +312,16 @@ class PhotoStudioActivity : AppCompatActivity() {
         body.addView(etDobText)
 
         body.addView(makeCleanButton(
-            "✓ Add Name (Top) & DOB (Below) on Photo",
+            "✓ Make Passport Photo + White Name & DOB Plate",
             0xFF1E3A8A.toInt(),
             0xFFFFFFFF.toInt(),
-            13f,
+            12.5f,
             dp
         ).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
                 bottomMargin = dp(10)
             }
-            setOnClickListener { applyNameAndDobStrip() }
+            setOnClickListener { buildPassportPhotoWithWhitePlate() }
         })
 
         val examKbRow = LinearLayout(this).apply {
@@ -340,7 +341,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         }
         body.addView(examKbRow)
 
-        addSaveAndShareButtons(body, dp, "ExamPhoto")
+        addSaveAndShareButtons(body, dp, "ExamPassport")
 
         scroll.addView(body)
         root.addView(scroll)
@@ -565,13 +566,19 @@ class PhotoStudioActivity : AppCompatActivity() {
         body.addView(actionRow)
     }
 
-    // ==================== PHOTO STRIP & COMPRESSION LOGIC ====================
+    // ==================== PASSPORT SIZE + WHITE PLATE LOGIC ====================
 
-    private fun applyNameAndDobStrip() {
+    /**
+     * मानक पासपोर्ट साइज़ अनुपात (3.5 : 4.5 -> 420x540 px) में फ़ोटो रखता है।
+     * ऊपर की फ़ोटो से छेड़छाड़ किए बिना (FIT_CENTER) सफ़ेद बैकग्राउंड पर रखी जाती है,
+     * और नीचे एक साफ़ सफ़ेद प्लेट (White Plate) लगाकर Name (ऊपर) व DOB (नीचे) हाईलाइट किया जाता है।
+     */
+    private fun buildPassportPhotoWithWhitePlate() {
         val src = baseBitmap ?: run {
             Toast.makeText(this, "Please select a photo first", Toast.LENGTH_SHORT).show()
             return
         }
+
         val nameVal = etCandidateName.text.toString().trim()
         val dobRaw = etDobText.text.toString().trim()
         val dobVal = if (dobRaw.isEmpty()) {
@@ -582,63 +589,95 @@ class PhotoStudioActivity : AppCompatActivity() {
             "DOB: $dobRaw"
         }
 
-        if (nameVal.isEmpty() && dobVal.isEmpty()) {
-            Toast.makeText(this, "Enter Name or DOB first", Toast.LENGTH_SHORT).show()
-            return
+        val passportWidth = 420
+        val passportPhotoHeight = 540 // 3.5 : 4.5 standard passport ratio
+        val hasName = nameVal.isNotEmpty()
+        val hasDob = dobVal.isNotEmpty()
+        val plateHeight = when {
+            hasName && hasDob -> 112
+            hasName || hasDob -> 74
+            else -> 0
         }
 
-        val hasBothLines = nameVal.isNotEmpty() && dobVal.isNotEmpty()
-        val stripHeight = if (hasBothLines) {
-            (src.height * 0.24f).toInt().coerceAtLeast(76)
-        } else {
-            (src.height * 0.16f).toInt().coerceAtLeast(48)
-        }
-
-        val outBmp = Bitmap.createBitmap(src.width, src.height + stripHeight, Bitmap.Config.ARGB_8888)
+        val totalHeight = passportPhotoHeight + plateHeight
+        val outBmp = Bitmap.createBitmap(passportWidth, totalHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(outBmp)
+
+        // पूरा कैनवास सफ़ेद (ताकि पासपोर्ट फ़ोटो व नीचे की प्लेट दोनों साफ़ व एकसार रहें)
         canvas.drawColor(Color.WHITE)
-        canvas.drawBitmap(src, 0f, 0f, null)
 
-        val bgPaint = Paint().apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-        }
-        canvas.drawRect(
-            0f,
-            src.height.toFloat(),
-            src.width.toFloat(),
-            (src.height + stripHeight).toFloat(),
-            bgPaint
-        )
+        // ऊपर की फ़ोटो को बिना काटे / छेड़े पासपोर्ट साइज़ बॉक्स (420x540) में फिट करना
+        val photoBox = RectF(0f, 0f, passportWidth.toFloat(), passportPhotoHeight.toFloat())
+        val srcRatio = src.width.toFloat() / src.height.coerceAtLeast(1).toFloat()
+        val boxRatio = photoBox.width() / photoBox.height()
 
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.LTGRAY
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-        }
-        canvas.drawLine(0f, src.height.toFloat(), src.width.toFloat(), src.height.toFloat(), borderPaint)
-
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            textSize = if (hasBothLines) {
-                (stripHeight * 0.28f).coerceIn(16f, 40f)
-            } else {
-                (stripHeight * 0.36f).coerceIn(16f, 44f)
-            }
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-
-        val centerX = src.width / 2f
-        if (hasBothLines) {
-            val topLineY = src.height + (stripHeight * 0.33f) - ((textPaint.descent() + textPaint.ascent()) / 2f)
-            val bottomLineY = src.height + (stripHeight * 0.72f) - ((textPaint.descent() + textPaint.ascent()) / 2f)
-            canvas.drawText(nameVal, centerX, topLineY, textPaint)
-            canvas.drawText(dobVal, centerX, bottomLineY, textPaint)
+        val drawW: Float
+        val drawH: Float
+        if (srcRatio > boxRatio) {
+            drawW = photoBox.width()
+            drawH = drawW / srcRatio
         } else {
-            val singleLineText = if (nameVal.isNotEmpty()) nameVal else dobVal
-            val singleY = src.height + (stripHeight / 2f) - ((textPaint.descent() + textPaint.ascent()) / 2f)
-            canvas.drawText(singleLineText, centerX, singleY, textPaint)
+            drawH = photoBox.height()
+            drawW = drawH * srcRatio
+        }
+        val left = (photoBox.width() - drawW) / 2f
+        val top = (photoBox.height() - drawH) / 2f
+        val destPhotoRect = RectF(left, top, left + drawW, top + drawH)
+
+        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(src, null, destPhotoRect, bmpPaint)
+
+        // नीचे सफ़ेद प्लेट (White Plate) अलग से बनाना और बॉर्डर से हाईलाइट करना
+        if (plateHeight > 0) {
+            val plateTop = passportPhotoHeight.toFloat()
+            val plateBottom = totalHeight.toFloat()
+            val plateRect = RectF(0f, plateTop, passportWidth.toFloat(), plateBottom)
+
+            val whitePlatePaint = Paint().apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            canvas.drawRect(plateRect, whitePlatePaint)
+
+            val plateBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF0F172A.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 3f
+            }
+            canvas.drawRect(
+                1.5f,
+                plateTop + 1.5f,
+                passportWidth - 1.5f,
+                plateBottom - 1.5f,
+                plateBorderPaint
+            )
+
+            val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                textSize = 27f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val dobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF0F172A.toInt()
+                textSize = 24f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+
+            val centerX = passportWidth / 2f
+            if (hasName && hasDob) {
+                val topLineY = plateTop + (plateHeight * 0.34f) - ((namePaint.descent() + namePaint.ascent()) / 2f)
+                val bottomLineY = plateTop + (plateHeight * 0.74f) - ((dobPaint.descent() + dobPaint.ascent()) / 2f)
+                canvas.drawText(nameVal, centerX, topLineY, namePaint)
+                canvas.drawText(dobVal, centerX, bottomLineY, dobPaint)
+            } else if (hasName) {
+                val singleY = plateTop + (plateHeight / 2f) - ((namePaint.descent() + namePaint.ascent()) / 2f)
+                canvas.drawText(nameVal, centerX, singleY, namePaint)
+            } else {
+                val singleY = plateTop + (plateHeight / 2f) - ((dobPaint.descent() + dobPaint.ascent()) / 2f)
+                canvas.drawText(dobVal, centerX, singleY, dobPaint)
+            }
         }
 
         val baos = ByteArrayOutputStream()
@@ -646,7 +685,7 @@ class PhotoStudioActivity : AppCompatActivity() {
         originalSizeKb = (baos.size() / 1024).coerceAtLeast(1)
 
         setLoadedBitmap(outBmp)
-        Toast.makeText(this, "Name (Top) & DOB (Below) added!", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Passport size + White Name/DOB plate ready!", Toast.LENGTH_SHORT).show()
     }
 
     private fun recalculateCompressedPreview(quality: Int) {
